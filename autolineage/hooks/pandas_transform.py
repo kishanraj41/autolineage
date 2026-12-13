@@ -4,6 +4,7 @@ import linecache
 import sys
 from functools import wraps
 from typing import Dict, Any, Callable, Optional
+from ..privacy import redact_enabled, source_text_enabled
 from . import (
     BaseHookProvider, _ThreadState, _is_library_frame, _library_worker_thread,
     _source_stamp_enabled,
@@ -45,6 +46,11 @@ def _user_source_line() -> Optional[str]:
 
 
 def _mapper_name(arg) -> str:
+    if redact_enabled():
+        if isinstance(arg, dict):
+            return f"<redacted dict len={len(arg)}>"
+        if isinstance(arg, (list, tuple)):
+            return f"<redacted list len={len(arg)}>"
     if isinstance(arg, dict):
         items = list(arg.items())[:8]
         text = str(dict(items))
@@ -495,7 +501,7 @@ class PandasTransformHooks(BaseHookProvider):
                 is_select = isinstance(key, (list, pd.Index))
                 params = {}
                 if not is_select:
-                    expr = _user_source_line()
+                    expr = _user_source_line() if source_text_enabled() else None
                     if not expr:
                         try:
                             if isinstance(key, pd.Series) and str(key.dtype) == 'bool':
