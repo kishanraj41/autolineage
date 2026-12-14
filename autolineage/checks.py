@@ -47,6 +47,9 @@ _MEASURING = threading.local()
 
 Pair = Tuple[TransformationRecord, Optional[TransformationRecord]]
 
+# Filled at the start of :func:`evaluate` so :func:`_violation` can stamp order.
+_RECORD_ORDERS: Dict[int, int] = {}
+
 
 @dataclass(frozen=True)
 class Violation:
@@ -58,6 +61,7 @@ class Violation:
     source_file: Optional[str]
     source_line: Optional[int]
     message: str
+    order: int = -1
 
     def format(self) -> str:
         """One line a CI log can point at."""
@@ -299,6 +303,8 @@ def evaluate(current: Sequence[TransformationRecord],
              baseline: Sequence[TransformationRecord],
              contract: Optional[Dict[str, Any]] = None) -> List[Violation]:
     """Run every check. Returns the violations, in check order."""
+    global _RECORD_ORDERS
+    _RECORD_ORDERS = {id(rec): idx for idx, rec in enumerate(current)}
     contract = contract or {}
     found: List[Violation] = []
     found.extend(row_conservation(current, baseline))
@@ -525,6 +531,7 @@ def _violation(check: str, rec: TransformationRecord, message: str) -> Violation
         source_file=meta.get("source_file"),
         source_line=int(line) if isinstance(line, int) else None,
         message=message,
+        order=_RECORD_ORDERS.get(id(rec), -1),
     )
 
 
