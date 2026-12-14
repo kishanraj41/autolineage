@@ -18,9 +18,9 @@ span per call to ``enable_otel_export``. Lineage is a DAG, not a tree, so
 data dependencies are carried as attributes rather than span nesting:
 ``autolineage.child_id`` is the lineage ID of the operation's output and
 ``autolineage.parent_ids`` the IDs of its inputs, which lets a backend
-join operations across services that share lineage IDs (for example via
-RudriQ). This is how a pipeline split across processes or machines can be
-correlated: each process exports its spans, the IDs line up.
+join operations across services that share lineage IDs. This is how a
+pipeline split across processes or machines can be correlated: each
+process exports its spans, the IDs line up.
 """
 
 from __future__ import annotations

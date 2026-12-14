@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-<p align="center"><b>Zero-code data lineage for Python ML pipelines.</b><br>
-One import. Every pandas, scikit-learn and PySpark operation tracked, anomalies caught, root cause localized.</p>
+<p align="center"><b>A zero-config regression test for data pipelines.</b><br>
+Record a good run once. Compare later runs in CI. Fail on silent row loss, null spikes from type coercion, and metric shifts.</p>
 
 <p align="center">
   <a href="https://pypi.org/project/autolineage/"><img src="https://img.shields.io/pypi/v/autolineage" alt="PyPI"></a>
@@ -17,9 +17,86 @@ One import. Every pandas, scikit-learn and PySpark operation tracked, anomalies 
   <a href="https://colab.research.google.com/github/kishanraj41/autolineage/blob/main/examples/quickstart.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"></a>
 </p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/kishanraj41/autolineage/main/docs/screenshots/autolineage-hero.gif" alt="AutoLineage catching an F1 collapse and localizing the cause to a single filter operation" width="760"></p>
+AutoLineage is **research-stage** software for early users. It records pandas, scikit-learn, and PySpark operations in one process. Polars is not tracked yet.
 
-> **A pipeline can finish with no exception and still be wrong.** AutoLineage records the path from the load to the metric, then ranks the operations most likely to have caused the change. No decorators, no config.
+Listed in [awesome-data-engineering](https://github.com/igorbarinov/awesome-data-engineering) and [awesome-mlops](https://github.com/kelvins/awesome-mlops).
+
+## Quickstart
+
+```bash
+pip install autolineage
+autolineage baseline pipeline.py -o baseline.json
+autolineage check pipeline.py --baseline baseline.json
+```
+
+Exit code 0 means the checks passed. Exit code 1 means a check failed. Exit code 2 means the script failed, the baseline could not be read, or nothing was recorded.
+
+### Example failing check
+
+From the repository fixture `benchmarks/checks/cases/repro_003_*.py` (merge fan-out vs baseline):
+
+```text
+row_conservation repro_003_fault.py:5 merge rows 16 -> 20, baseline 16 -> 16 [SF-002, SF-018, SF-022]
+1 violation(s)
+```
+
+Duplicate groups collapse with a count (`×N`). Use `--max-violations N` (default 20) to cap how many groups are printed.
+
+### GitHub Actions
+
+```yaml
+name: lineage-check
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install "autolineage[sklearn]"
+      - run: autolineage check pipeline.py --baseline baseline.json
+```
+
+Commit a baseline from a known-good run (`autolineage baseline … -o baseline.json`) and keep it in the repository.
+
+---
+
+## What it checks
+
+Five incident checks compare a run with a saved baseline and exit non-zero on a failure. Pages live under `docs/checks/`. A sixth rule fails when a recorded metric drops more than 5% against the baseline.
+
+| Check | Catches |
+|---|---|
+| `row_conservation` | Unexpected row loss or growth at a step (including a truncated load) |
+| `null_rate_after_coerce` | Null fraction rises after `to_datetime` / `to_numeric` / `astype` |
+| `monotonic_cumulative` | Declared cumulative columns decrease |
+| `unique_keys_timestamps` | Declared keys or time index are not unique |
+| `freshness_and_volume` | Date goes backwards or a source leaves its volume band |
+| `metric_change` | A recorded metric drops more than 5% vs the baseline |
+
+## What it writes to disk
+
+- **`baseline.json`** — records from a good run, plus any contract you passed. With redaction on (default), literal values in parameters are placeholders; column names, shapes, row counts, dtypes, and null rates stay. Set `AUTOLINEAGE_REDACT=0` to keep literals. Filter source-line text is stored only when `AUTOLINEAGE_SOURCE_TEXT=1`. File paths are stored relative to the script directory.
+- **Temp files for child processes** — when a tracked script starts a child with `multiprocessing` / `multiprocess`, records travel through a temp file under the system temp directory (`al-proc-*.pkl` today) and are deleted after the parent joins the child. See [`SECURITY.md`](SECURITY.md).
+- **Optional HTML / DOT / Mermaid** — only if you call visualization APIs (Experimental).
+
+## Known limits
+
+- **One machine.** A child started after tracking is on sends its records to the parent when joined. Cross-machine joining is up to you (OpenTelemetry lineage IDs help).
+- **Threads.** Calls your code makes on its own threads are recorded. Library worker threads (for example forest trees with `n_jobs`) are not.
+- **Monkey-patching is version-sensitive.** Tested against pandas 2.x / 3.x, scikit-learn 1.x, PySpark 3.x / 4.x.
+- **Import order outside `__main__`.** Put `import autolineage.auto` first. Early imports in other modules are not rebound.
+- **C-extension code is invisible.** Operations that never re-enter Python are not captured.
+- **Python-only.**
+
+---
+
+## Experimental
+
+Lineage graphs, the analyzer API, and notebook helpers are experimental. Prefer `autolineage baseline` / `autolineage check` for CI. `LineageAnalyzer` emits a one-time warning when constructed.
+
+### Track a pipeline and open the graph
 
 ```python
 import autolineage.auto        # that's the whole setup
@@ -40,14 +117,11 @@ model = RandomForestClassifier(n_estimators=100, random_state=0).fit(X_tr, y_tr)
 preds = model.predict(X_te)
 score = f1_score(y_te, preds)
 
-# AutoLineage has tracked every line above into one DAG.
 from autolineage.auto import get_tracker
 get_tracker().visualize("trace.html", open_browser=False)
 ```
 
-The same script is [`examples/pipeline.py`](examples/pipeline.py). It uses the public Wisconsin breast cancer dataset shipped with scikit-learn, so it runs without a data file.
-
-**Try it in 30 seconds:** [open the quickstart in Colab](https://colab.research.google.com/github/kishanraj41/autolineage/blob/main/examples/quickstart.ipynb) (installs the package, tracks a pipeline, plants a bug, watches it get caught), or run the GIF above yourself:
+The same script is [`examples/pipeline.py`](examples/pipeline.py). It uses the Wisconsin breast cancer dataset shipped with scikit-learn.
 
 ```bash
 pip install "autolineage[sklearn]"
@@ -55,159 +129,51 @@ git clone https://github.com/kishanraj41/autolineage && cd autolineage
 python examples/anomaly_demo.py
 ```
 
-**Install, run, inspect.** `pip install`, one import at the top of your script, then open the graph AutoLineage wrote:
+[Open the quickstart in Colab](https://colab.research.google.com/github/kishanraj41/autolineage/blob/main/examples/quickstart.ipynb).
 
-<p align="center"><img src="https://raw.githubusercontent.com/kishanraj41/autolineage/main/docs/screenshots/autolineage-quickstart.gif" alt="Installing AutoLineage, running a pandas and scikit-learn script with one extra import, and opening the interactive lineage graph" width="760"></p>
+### Analyzer and root cause
 
-The script in the recording is [`examples/pipeline.py`](https://github.com/kishanraj41/autolineage/blob/main/examples/pipeline.py). Click any node to see operation metadata, shape changes, and upstream dependencies. Export to JSON, Graphviz DOT, Mermaid markup, or self-contained HTML.
+```python
+from autolineage.core.analyzer import LineageAnalyzer
+from autolineage.auto import get_tracker
 
----
-
-## Why AutoLineage?
-
-ML pipelines fail silently. A metric can collapse while the script exits 0, and the usual next step is `print(df.shape)`. Experiment trackers need explicit logging (MLflow), data-version tools track files (DVC), and drift monitors cover one stage (Evidently, Arize). Research tools such as [mlinspect](https://github.com/stefan-grafberger/mlinspect) also patch pandas and scikit-learn, but inspect a single run against declared checks. AutoLineage's focus is the cross-run question: **between a good run and a bad one, which operation changed the data and the metric?**
-
-AutoLineage closes that gap.
-
-### Compared to other tools
-
-| Capability | AutoLineage | MLflow | Evidently | OpenLineage | DataLineagePy |
-|---|---|---|---|---|---|
-| Zero code changes | **Yes** | No | No | No | No (wrapper) |
-| Operation-level | **Yes** | No | No | Job-level | Yes |
-| Cross-framework | **pandas + sklearn + PySpark** | — | — | Airflow, Spark, dbt, Flink (job-level) | pandas only |
-| End-to-end trace | **Yes** | No | No | No | No |
-| Anomaly detection | **Yes** | No | Drift only | No | No |
-| Root-cause localization (ranked heuristic) | **Yes** | No | No | No | No |
-| Interactive visualization | **Yes** | Web UI | Web UI | Web UI | No |
-
----
-
-## Catching pipeline bugs automatically
-
-This is what AutoLineage is for. Run `python examples/anomaly_demo.py` and watch a single-line filter bug get detected and localized:
-
-![Anomaly detection terminal output](docs/screenshots/anomaly_terminal.png)
-
-The demo runs the same pipeline twice — once cleanly, once with a corrupted filter — and AutoLineage catches the row-count anomaly, the F1 collapse, and identifies the exact line that caused both. No manual instrumentation, no print statements.
-
-Five checks compare a run with a saved baseline and exit non-zero on a failure, so CI can run them. Each one is taken from a documented incident. The pages are under `docs/checks/`. A sixth rule fails the run when a recorded metric drops more than 5% against the baseline.
-
-```bash
-autolineage baseline pipeline.py -o baseline.json
-autolineage check pipeline.py --baseline baseline.json
+analyzer = LineageAnalyzer(get_tracker())
+analyzer.load_baseline("fingerprint.json")
+for a in analyzer.detect_anomalies():
+    print(f"[{a.severity}] {a.message}")
+cause = analyzer.localize_root_cause("f1_score")
 ```
 
-Exit code 1 means a check failed. Exit code 2 means the script failed, the baseline could not be read, or the run recorded nothing to check.
+Fingerprints from `save_fingerprint` are separate from the CLI `baseline.json` format.
+
+### OpenTelemetry (optional)
+
+```python
+from autolineage.otel import enable_otel_export
+
+exporter = enable_otel_export()
+# ... pipeline runs ...
+exporter.shutdown()
+```
+
+Requires `pip install autolineage[otel]`. AutoLineage configures no exporter of its own.
 
 ---
 
 ## Installation
 
 ```bash
-# Base install. pandas is installed with it. scikit-learn and PySpark
-# are tracked when those packages are already installed.
 pip install autolineage
-
-# Recommended: include sklearn support (most common ML stack)
-pip install autolineage[sklearn]
-
-# OpenTelemetry span export
-pip install autolineage[otel]
-
-# Everything: sklearn + pyspark + Jupyter rich output + OpenTelemetry
-pip install autolineage[all]
+pip install "autolineage[sklearn]"   # recommended for most ML scripts
+pip install "autolineage[otel]"
+pip install "autolineage[all]"
 ```
 
-> AutoLineage detects which frameworks you have installed and hooks them automatically. The `sklearn` and `pyspark` extras tell pip to install those frameworks alongside AutoLineage if you don't have them already.
+The base install brings pandas. scikit-learn and PySpark are tracked when those packages are installed.
 
 ---
 
-## Quick Start
-
-### 1. Automatic tracking (one line)
-
-```python
-import autolineage.auto         # MUST be the first autolineage line in your script
-
-# Use pandas / sklearn / pyspark normally — every operation is tracked
-import pandas as pd
-from sklearn.datasets import load_breast_cancer
-df = load_breast_cancer(as_frame=True).frame.dropna().drop_duplicates()
-
-from autolineage.auto import get_tracker
-get_tracker().visualize("trace.html", open_browser=False)
-```
-
-> **Why first?** `import autolineage.auto` patches framework methods at import time. If your script or notebook does `from sklearn.metrics import f1_score` (or `from pandas import merge`, etc.) *before* this line, AutoLineage rebinds that name in `__main__` to the tracked version and warns you that it did. Names imported early inside *other* modules can't be rebound and still bypass tracking, so putting `import autolineage.auto` at the top remains the clean fix. Set `AUTOLINEAGE_REBIND_EARLY_IMPORTS=0` to keep early imports untouched. Set `AUTOLINEAGE_SOURCE_STAMP=0` to keep the caller's file, line, and filter expression out of records and fingerprints.
-
-### 2. Visualize the lineage
-
-```python
-tracker = get_tracker()
-
-tracker.visualize()                          # interactive HTML, opens in browser
-tracker.visualize("trace.html")              # custom path, no browser pop-up
-tracker.to_dot()                             # Graphviz DOT
-tracker.to_mermaid()                         # Markdown-friendly Mermaid
-```
-
-In Jupyter notebooks, putting the tracker as the last expression in a cell auto-renders a summary table:
-
-```python
-get_tracker()  # in a Jupyter cell — produces a rich HTML table inline
-```
-
-### 3. Anomaly detection
-
-```python
-from autolineage.core.analyzer import LineageAnalyzer
-
-analyzer = LineageAnalyzer(tracker)
-analyzer.load_baseline("baseline.json")        # compare against a saved healthy run
-anomalies = analyzer.detect_anomalies()
-
-for a in anomalies:
-    print(f"[{a.severity}] {a.message}")
-# [critical] filter row change: -47,500 (baseline: -50, 94900% deviation)
-# [critical] f1_score dropped from 0.9842 to 0.0000 (-100.0%)
-```
-
-### 4. Root-cause localization
-
-```python
-cause = analyzer.localize_root_cause("f1_score")
-print(cause.explanation)
-# "The most likely cause of f1_score degradation (from 0.9842 to 0.0000)
-#  is 'filter' at step 5. Row change was -47,500 (baseline: -50)."
-```
-
-### 5. Save a fingerprint for future comparison
-
-```python
-analyzer.save_fingerprint("baseline.json")     # after a healthy run
-
-# Next run, in a different process:
-analyzer = LineageAnalyzer(new_tracker)
-analyzer.load_baseline("baseline.json")
-anomalies = analyzer.detect_anomalies()
-```
-
-### 6. Export to OpenTelemetry (optional)
-
-```python
-from autolineage.otel import enable_otel_export
-
-exporter = enable_otel_export()      # uses your global OpenTelemetry tracer provider
-# ... pipeline runs ...
-exporter.shutdown()
-```
-
-Every tracked operation becomes a span (`pandas-transforms.merge`, `sklearn.f1_score`, ...) under one `autolineage.run` span, timed by its measured duration, with rows before/after, shapes, columns added/removed, and metric values as attributes. Spans go wherever your tracer provider already sends them (OTLP collector, Jaeger, Tempo, Honeycomb); AutoLineage configures no exporter of its own. Lineage IDs (`autolineage.child_id`, `autolineage.parent_ids`) are attributes, so traces from separate processes can be joined on them. Requires `pip install autolineage[otel]`.
-
----
-
-## What Gets Tracked
+## What gets tracked
 
 **pandas-io (10 hooks):** `read_csv`, `to_csv`, `read_parquet`, `to_parquet`, and the other readers and writers.
 
@@ -223,7 +189,7 @@ See [`autolineage/hooks/`](autolineage/hooks/) for the full list.
 
 ## Architecture
 
-Plugin-based. Each library is a single file implementing `BaseHookProvider`. Adding new libraries requires ~200 lines and zero changes to the core.
+Plugin-based. Each library is a single file implementing `BaseHookProvider`.
 
 ```
    User Code (unchanged)
@@ -232,8 +198,9 @@ Plugin-based. Each library is a single file implementing `BaseHookProvider`. Add
            |
    UnifiedTracker + TransformationRecord
            |
-   LineageAnalyzer  →  anomalies, root causes, fingerprints
-   Visualizer       →  HTML / DOT / Mermaid / Jupyter
+   Checks (CLI)     →  baseline / check
+   LineageAnalyzer  →  anomalies, root causes (Experimental)
+   Visualizer       →  HTML / DOT / Mermaid / Jupyter (Experimental)
 ```
 
 ---
@@ -244,24 +211,13 @@ The held-out study of third-party scripts is in [`benchmarks/real/`](benchmarks/
 
 ---
 
-## Limitations
-
-- **One machine.** A child started with `multiprocessing` or `multiprocess` after tracking is on sends its records to the parent tracker when the child is joined. With `autolineage[otel]`, every process can export spans carrying lineage IDs to one backend; joining those into a cross-machine graph is still up to you.
-- **Threads.** Calls your code makes on its own threads are recorded. Calls a library makes on its own worker threads (the trees of a forest fitted with `n_jobs`) are treated as internal and are not recorded.
-- **Monkey-patching is version-sensitive.** Tested against pandas 2.x / 3.x, scikit-learn 1.x, PySpark 3.x / 4.x.
-- **Import order matters outside `__main__`.** A hooked function imported by name *before* the hooks are installed is rebound automatically in your script or notebook, but not inside other modules you import (a helper module that does `from sklearn.metrics import f1_score` first keeps the untracked reference). Put `import autolineage.auto` first to avoid both cases.
-- **C-extension code is invisible.** Operations that execute entirely in compiled code without re-entering Python (e.g., certain numpy reductions) are not captured.
-- **Python-only.** R, Julia, Java are out of scope.
-
----
-
 ## Documentation
 
+- [Onboarding](docs/ONBOARDING.md)
 - [Quickstart](docs/quickstart.md)
+- [Security](SECURITY.md)
 - [API reference](docs/api.md)
 - [Changelog](CHANGELOG.md)
-
-Project history: first tagged 2026-01-27 (`v0.1.0-day1`) and first released on PyPI on 2026-02-17 (0.1.0). `main` was reinitialised on 2026-04-19 at v0.3.0 to adopt the plugin architecture; the earlier tags are kept in the repository.
 
 ---
 
@@ -285,8 +241,7 @@ See `autolineage/hooks/pandas_io.py` for the smallest working example (~110 LoC)
 git clone https://github.com/kishanraj41/autolineage
 cd autolineage
 pip install -e ".[dev]"
-pytest tests/                      # some OpenTelemetry tests skip without the otel extra
-python examples/anomaly_demo.py    # full end-to-end demo
+pytest tests/
 ```
 
 ---

@@ -27,26 +27,24 @@ class UnifiedTracker:
         self._post_record_callbacks: list = []
 
     # ------------------------------------------------------------------
-    # Callback registration (downstream consumers like RudriQ)
+    # Callback registration (downstream consumers that register a callback)
     # ------------------------------------------------------------------
 
     def register_assign_id_callback(self, callback) -> None:
         """
         Register a callback that fires after each ``assign_id`` call.
 
-        The callback receives ``(obj, lid)``: the Python object that was
-        just assigned a lineage ID, and the lineage ID string. This is
-        the ONLY hook point where both the live object reference and
-        its lineage ID are available together — TransformationRecord
-        only carries the lineage IDs, not the underlying Python objects.
+        The callback receives ``(obj, lid)``: the live Python object that
+        was just assigned a lineage ID, and the lineage ID string. This is
+        the only hook point where both the live object reference and its
+        lineage ID are available together — TransformationRecord only
+        carries the lineage IDs, not the underlying Python objects.
 
-        Used by RudriQ (and other downstream consumers) to mirror the
-        id(obj) -> lid mapping into their own registries so that
-        cross-domain links (e.g. data-lineage <-> LLM input) can match
-        on object identity.
-
-        Callbacks should be cheap (no I/O, no network). Exceptions are
-        caught and logged but not propagated.
+        Downstream consumers that register a callback can mirror
+        ``id(obj) -> lid`` into their own registries. Callbacks receive
+        live DataFrames (or other tracked objects) and run only when
+        something registers. They should be cheap (no I/O, no network).
+        Exceptions are caught and logged but not propagated.
         """
         self._assign_id_callbacks.append(callback)
 
@@ -71,12 +69,12 @@ class UnifiedTracker:
         node metadata for ``record.child_id`` is available via
         ``tracker.nodes[record.child_id]``.
 
-        Used by downstream consumers (e.g. RudriQ) to mirror records
-        as their own canonical-graph nodes/edges. Distinct from
-        ``register_assign_id_callback`` which fires per-object-assignment
-        and is the right hook for object-identity registration; this
-        hook is the right one for operation-level mirroring (carries
-        parent_ids, library, operation, duration_ms, shape deltas).
+        Downstream consumers that register a callback can mirror records
+        as their own graph nodes or edges. Distinct from
+        ``register_assign_id_callback``, which fires per object assignment.
+        This hook is for operation-level mirroring (parent_ids, library,
+        operation, duration_ms, shape deltas). Callbacks run only when
+        something registers.
 
         Callbacks should be cheap (no I/O, no network). Exceptions are
         caught and logged but not propagated. Multiple callbacks fire
@@ -183,8 +181,8 @@ class UnifiedTracker:
             # Object already has a lid (e.g., DataFrame whose
             # ``attrs['_lineage_id']`` was preserved across a pandas
             # operation that returned a new instance). Fire callbacks
-            # anyway so downstream consumers (RudriQ) can register
-            # ``id(obj) -> lid`` for THIS new instance — without this,
+            # anyway so downstream consumers that register a callback can
+            # register ``id(obj) -> lid`` for THIS new instance — without this,
             # they only ever see the first instance that got the lid,
             # and identity-based correlation silently fails for chains
             # like read_csv -> filter -> sort_values -> head.
