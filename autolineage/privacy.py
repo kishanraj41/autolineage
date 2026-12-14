@@ -3,20 +3,12 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Mapping, Sequence
-
-# Keys whose values name columns, axes, or operation shape — kept when redacting.
-_STRUCTURE_KEYS = frozenset({
-    "axis", "how", "subset", "dtype", "column", "columns", "by", "keys",
-    "agg", "errors", "inplace", "keep", "drop", "n", "frac", "method",
-    "new_columns", "id_vars", "value_vars", "index", "values", "n_inputs",
-    "score_value", "random_state", "test_size", "train_size",
-})
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 # Keys that usually hold user data literals — always redacted when present.
 _LITERAL_KEYS = frozenset({
     "value", "expr", "to_replace", "func", "labels", "lower", "upper",
-    "query", "to_replace", "mapping",
+    "query", "mapping",
 })
 
 
@@ -34,30 +26,22 @@ def source_text_enabled() -> bool:
     )
 
 
-def redact_value(value: Any, *, key: str | None = None) -> Any:
-    """Replace a literal with a length placeholder; leave structure alone."""
+def redact_value(value: Any, *, key: Optional[str] = None) -> Any:
+    """Replace data literals; leave structure and estimator config alone.
+
+    Literal keys (``value``, ``expr``, ``to_replace``, ``func``, …) become
+    length placeholders. Other keys keep column names, dtypes, numbers, and
+    nested config dicts such as ``best_params``.
+    """
     if value is None or isinstance(value, bool):
         return value
-    if key in _STRUCTURE_KEYS:
-        if isinstance(value, (int, float)):
-            return value
-        if isinstance(value, str) and _looks_like_column_name(value):
-            return value
-        if isinstance(value, (list, tuple)) and _is_column_name_list(value):
-            return list(value)
     if key in _LITERAL_KEYS:
         return _placeholder(value)
     if isinstance(value, dict):
-        return _placeholder(value)
+        return {k: redact_value(v, key=k) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        if _is_column_name_list(value):
-            return list(value)
-        return _placeholder(value)
-    if isinstance(value, str):
-        if key in _STRUCTURE_KEYS:
-            return value
-        return _placeholder(value)
-    if isinstance(value, (int, float)):
+        return [_as_jsonable(item) for item in value]
+    if isinstance(value, (str, int, float)):
         return value
     return _placeholder(value)
 
@@ -79,11 +63,11 @@ def _placeholder(value: Any) -> str:
     return f"<redacted str len={len(text)}>"
 
 
-def _looks_like_column_name(text: str) -> bool:
-    return len(text) <= 120 and "\n" not in text
-
-
-def _is_column_name_list(items: Sequence[Any]) -> bool:
-    if not items:
-        return True
-    return all(isinstance(x, str) and _looks_like_column_name(x) for x in items)
+def _as_jsonable(item: Any) -> Any:
+    if item is None or isinstance(item, (bool, int, float, str)):
+        return item
+    if isinstance(item, dict):
+        return {k: redact_value(v, key=k) for k, v in item.items()}
+    if isinstance(item, (list, tuple)):
+        return [_as_jsonable(x) for x in item]
+    return _placeholder(item)

@@ -1,12 +1,12 @@
 """Baseline JSON and checks must not leak literal data values by default."""
 
+from __future__ import annotations
+
 import json
-import os
 from pathlib import Path
+from typing import Optional
 
-import pytest
-
-from autolineage.checks import capture_run, evaluate, load_run, save_run
+from autolineage.checks import capture_run, evaluate, save_run
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "benchmarks" / "checks" / "cases"
@@ -25,7 +25,7 @@ df = df.replace({"a": "PRIVATE"})
 
 
 def _capture_to_baseline(
-    tmp_path: Path, monkeypatch, *, redact: str | None, source_text: str | None = None,
+    tmp_path: Path, monkeypatch, *, redact: Optional[str], source_text: Optional[str] = None,
 ) -> str:
     if redact is None:
         monkeypatch.delenv("AUTOLINEAGE_REDACT", raising=False)
