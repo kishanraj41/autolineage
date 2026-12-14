@@ -67,7 +67,11 @@ class TestPathAndInplace:
 
 
 class TestFilterPredicateAndAssignment:
-    def test_boolean_filter_keeps_the_caller_expression(self, hooked):
+    def test_boolean_filter_keeps_the_caller_expression(self, hooked, monkeypatch):
+        # Source text and literals are opt-in / opt-out; this test covers the
+        # retained expression when both are configured for that.
+        monkeypatch.setenv("AUTOLINEAGE_SOURCE_TEXT", "1")
+        monkeypatch.setenv("AUTOLINEAGE_REDACT", "0")
         frame = pd.DataFrame({"tenure": range(10), "churn": [0, 1] * 5})
         kept = frame[frame["tenure"] >= 4]
         filt = next(r for r in hooked.records if r.operation == "filter")

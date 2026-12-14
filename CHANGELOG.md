@@ -2,6 +2,11 @@
 
 All notable changes to AutoLineage will be documented in this file.
 
+## Unreleased
+
+### Added
+- ``AUTOLINEAGE_REDACT`` (default on) redacts literal values in recorded parameters before they are written to a baseline JSON file. Set ``AUTOLINEAGE_REDACT=0`` to keep the pre-0.9 behaviour. Filter source-line text is stored only when ``AUTOLINEAGE_SOURCE_TEXT=1``.
+
 ## v0.8.2 (2026-11-21)
 
 ### Fixed

@@ -16,6 +16,7 @@ import time
 from ..core.tracker import UnifiedTracker
 from ..core import TransformationRecord
 from ..checks import annotate_output, measuring
+from ..privacy import redact_params
 
 # Package directory, not the repo root: user scripts live next to the
 # repo and must still be stamped with their own file and line.
@@ -26,8 +27,9 @@ _STDLIB_DIR = os.path.normcase(os.path.abspath(os.path.dirname(os.__file__)))
 def _source_stamp_enabled() -> bool:
     """False when ``AUTOLINEAGE_SOURCE_STAMP=0``.
 
-    Stamping records the caller's file and line. Filter expressions also
-    store a slice of the caller's source. Both stay off when this is set.
+    Stamping records the caller's file and line. It does not store the
+    source line text; that requires ``AUTOLINEAGE_SOURCE_TEXT=1``. Both stay
+    off when this is set.
     """
     return os.environ.get("AUTOLINEAGE_SOURCE_STAMP", "1") != "0"
 
@@ -210,7 +212,7 @@ class BaseHookProvider(ABC):
                 safe[k] = v
             except (TypeError, ValueError):
                 safe[k] = str(v)[:200]
-        return safe
+        return redact_params(safe)
 
     @staticmethod
     def _col_diff(parent_cols, child_cols):
