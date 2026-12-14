@@ -10,12 +10,56 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import defaultdict
 from pathlib import Path
+from typing import List, Sequence, Tuple
 
-from .checks import capture_run, evaluate, load_contract, load_run, save_run
+from .checks import Violation, capture_run, evaluate, load_contract, load_run, save_run
 
 EXIT_VIOLATION = 1
 EXIT_ERROR = 2
+
+
+def format_violations(violations: Sequence[Violation], *, max_groups: int = 20
+                      ) -> Tuple[str, bool]:
+    """Group violations for printing; return body text and whether output was cut."""
+    buckets: dict[tuple, list[Violation]] = defaultdict(list)
+    for item in violations:
+        key = (item.check, item.source_file, item.source_line, item.operation)
+        buckets[key].append(item)
+
+    grouped: List[Tuple[int, int, Violation]] = []
+    for items in buckets.values():
+        order = min(v.order for v in items)
+        grouped.append((order, len(items), items[0]))
+    grouped.sort(key=lambda row: row[0] if row[0] >= 0 else sys.maxsize)
+
+    total_groups = len(grouped)
+    total_count = len(violations)
+    truncated = total_groups > max_groups
+    shown = grouped[:max_groups]
+
+    lines: List[str] = []
+    for _, count, rep in shown:
+        line = rep.format()
+        if count > 1:
+            line += f" ×{count}"
+        lines.append(line)
+
+    if truncated and grouped:
+        earliest = grouped[0][2]
+        place = _violation_place(earliest)
+        lines.append(
+            f"showing {len(shown)} of {total_groups} groups "
+            f"({total_count} violations); earliest: {place}"
+        )
+    return "\n".join(lines), truncated
+
+
+def _violation_place(violation: Violation) -> str:
+    if violation.source_file and violation.source_line:
+        return f"{violation.source_file}:{violation.source_line}"
+    return violation.operation
 
 
 def main(argv=None) -> int:
@@ -41,6 +85,13 @@ def main(argv=None) -> int:
     check.add_argument("script")
     check.add_argument("--baseline", required=True)
     check.add_argument("--contract", help="JSON file of declared columns")
+    check.add_argument(
+        "--max-violations",
+        type=int,
+        default=20,
+        metavar="N",
+        help="maximum number of violation groups to print (default: 20)",
+    )
 
     args = parser.parse_args(argv)
     contract = load_contract(args.contract) if args.contract else None
@@ -74,9 +125,9 @@ def main(argv=None) -> int:
     if not records:
         return _nothing_recorded(args.script)
     violations = evaluate(records, baseline_records, contract)
-    for item in violations:
-        print(item.format())
     if violations:
+        body, _ = format_violations(violations, max_groups=args.max_violations)
+        print(body)
         print(f"{len(violations)} violation(s)")
         return EXIT_VIOLATION
     print(f"no violations ({len(records)} records)")
