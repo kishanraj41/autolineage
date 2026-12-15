@@ -23,6 +23,33 @@ class ExperimentalWarning(UserWarning):
 
 _EXPERIMENTAL_WARNED = False
 
+# Operations that intentionally change row count. They are not "data loss".
+_INTENTIONAL_ROW_CHANGE_OPS = frozenset({
+    "drop_duplicates",
+    "pivot",
+    "pivot_table",
+    "resample",
+    "value_counts",
+    "describe",
+    "head",
+    "tail",
+    "sample",
+    "nlargest",
+    "nsmallest",
+    "train_test_split",
+    "explode",
+    "groupby",
+})
+
+
+def _intentional_row_change(operation: str) -> bool:
+    """True for aggregations and other ops that shrink or reshape by design."""
+    if operation in _INTENTIONAL_ROW_CHANGE_OPS:
+        return True
+    if operation.startswith("groupby."):
+        return True
+    return False
+
 
 def _occurrence_keys(ops: List[str]) -> List[str]:
     """``op:n`` keys in sequence order. ``n`` counts that operation only."""
@@ -131,6 +158,8 @@ class RootCause:
     impact_score: float
     explanation: str
     evidence: Dict[str, Any]
+    source_file: Optional[str] = None
+    source_line: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -524,8 +553,11 @@ class LineageAnalyzer:
         anomalies = []
 
         for i, rec in enumerate(self._tracker.records):
-            # Large row drops
-            if rec.rows_before and rec.rows_after and rec.rows_before > 0:
+            # Large row drops (skip aggregations and other intentional shrinks)
+            if (
+                rec.rows_before and rec.rows_after and rec.rows_before > 0
+                and not _intentional_row_change(rec.operation)
+            ):
                 drop_pct = (1 - rec.rows_after / rec.rows_before) * 100
                 if drop_pct > 50:
                     severity = "critical" if drop_pct > 95 else "warning"
@@ -606,6 +638,8 @@ class LineageAnalyzer:
 
         for key, cur_delta in cur.row_deltas.items():
             op_name = key.rsplit(':', 1)[0]
+            if _intentional_row_change(op_name):
+                continue
             partner = partners.get(key)
             if partner is None or partner not in bl.row_deltas:
                 before = cur.rows_before.get(key)
@@ -750,6 +784,18 @@ class LineageAnalyzer:
         bl = baseline or self._baseline
         cur = self.fingerprint()
 
+        if metric_name and not self._metric_recorded(metric_name, cur):
+            return RootCause(
+                metric_name=metric_name,
+                metric_baseline=0.0,
+                metric_actual=0.0,
+                root_operation="",
+                root_step_index=-1,
+                impact_score=0.0,
+                explanation=f"metric '{metric_name}' was not recorded in this run",
+                evidence={"refused": True},
+            )
+
         if not bl:
             return self._localize_without_baseline()
         selected = self._select_metric_pair(bl, cur, metric_name)
@@ -809,9 +855,10 @@ class LineageAnalyzer:
                 evidence['columns_missing'] = cols[:10]
                 evidence['n_columns_missing'] = len(cols)
 
-            row_score, row_evidence = self._row_cause_score(key, partner, bl, cur)
-            score += row_score
-            evidence.update(row_evidence)
+            if not _intentional_row_change(op):
+                row_score, row_evidence = self._row_cause_score(key, partner, bl, cur)
+                score += row_score
+                evidence.update(row_evidence)
 
             if partner and key in cur.col_counts and partner in bl.col_counts:
                 if cur.col_counts[key] != bl.col_counts[partner]:
@@ -843,13 +890,19 @@ class LineageAnalyzer:
         self._last_ranking = _ranking_from_scores(self._tracker, scores)
         idx, score, op, evidence = scores[0]
         normalized = min(score, 1.0)
+        src_file, src_line = self._source_of(idx)
 
         return RootCause(
             metric_name=metric_name, metric_baseline=metric_bl,
             metric_actual=metric_cur, root_operation=op,
             root_step_index=idx, impact_score=normalized,
-            explanation=self._explain_root_cause(op, idx, evidence, metric_label, metric_bl, metric_cur),
+            explanation=self._explain_root_cause(
+                op, idx, evidence, metric_label, metric_bl, metric_cur,
+                source_file=src_file, source_line=src_line,
+            ),
             evidence=evidence,
+            source_file=src_file,
+            source_line=src_line,
         )
 
     def ranked_causes(self, metric_name: str = None,
@@ -868,6 +921,8 @@ class LineageAnalyzer:
         largest_drop_idx, largest_drop_pct = -1, 0
 
         for i, rec in enumerate(self._tracker.records):
+            if _intentional_row_change(rec.operation):
+                continue
             if rec.rows_before and rec.rows_after and rec.rows_before > 0:
                 drop_pct = (1 - rec.rows_after / rec.rows_before) * 100
                 if drop_pct > largest_drop_pct:
@@ -890,6 +945,8 @@ class LineageAnalyzer:
             'rows_before': rec.rows_before, 'rows_after': rec.rows_after,
             'drop_percent': largest_drop_pct,
         }
+        src_file, src_line = self._source_of(largest_drop_idx)
+        place = f" at {src_file}:{src_line}" if src_file and src_line else ""
         self._last_ranking = _ranking_from_scores(self._tracker, [(
             largest_drop_idx, largest_drop_pct / 100, rec.operation, evidence,
         )])
@@ -899,12 +956,36 @@ class LineageAnalyzer:
             root_operation=rec.operation, root_step_index=largest_drop_idx,
             impact_score=largest_drop_pct / 100,
             explanation=(
-                f"{rec.operation} at step {largest_drop_idx} removed "
+                f"{rec.operation} at step {largest_drop_idx}{place} removed "
                 f"{largest_drop_pct:.1f}% of data "
                 f"({rec.rows_before:,} -> {rec.rows_after:,} rows). "
                 f"This is the most likely cause of downstream metric degradation."
             ),
             evidence=evidence,
+            source_file=src_file,
+            source_line=src_line,
+        )
+
+    def _metric_recorded(self, metric_name: str, cur: RunFingerprint) -> bool:
+        if metric_name in cur.metrics or metric_name in cur.metric_runs:
+            return True
+        for rec in self._tracker.records:
+            if rec.category != "evaluate":
+                continue
+            name = (rec.metadata or {}).get("metric_name", rec.operation)
+            if name == metric_name or rec.operation == metric_name:
+                return True
+        return False
+
+    def _source_of(self, step_index: int) -> Tuple[Optional[str], Optional[int]]:
+        if step_index < 0 or step_index >= len(self._tracker.records):
+            return None, None
+        meta = self._tracker.records[step_index].metadata or {}
+        file = meta.get("source_file")
+        line = meta.get("source_line")
+        return (
+            file if isinstance(file, str) else None,
+            int(line) if isinstance(line, int) else None,
         )
 
     def _select_metric_pair(self, bl: RunFingerprint, cur: RunFingerprint,
@@ -1018,14 +1099,16 @@ class LineageAnalyzer:
         return score, evidence
 
     @staticmethod
-    def _explain_root_cause(op, idx, evidence, metric_name, bl_val, cur_val):
+    def _explain_root_cause(op, idx, evidence, metric_name, bl_val, cur_val,
+                            source_file=None, source_line=None):
+        place = f" ({source_file}:{source_line})" if source_file and source_line else ""
         if bl_val is None or cur_val is None:
-            parts = [f"The most likely cause is '{op}' at step {idx}. "]
+            parts = [f"The most likely cause is '{op}' at step {idx}{place}. "]
         else:
             direction = "drop" if cur_val < bl_val else "increase"
             parts = [f"The most likely cause of the {metric_name} {direction} "]
             parts.append(f"(from {bl_val:.4f} to {cur_val:.4f}) ")
-            parts.append(f"is '{op}' at step {idx}. ")
+            parts.append(f"is '{op}' at step {idx}{place}. ")
         if 'introduced_row_drop' in evidence:
             parts.append(
                 f"It removed {abs(evidence['introduced_row_drop']):,.0f} rows "
