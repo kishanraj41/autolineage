@@ -1,6 +1,6 @@
 """AutoLineage - Automatic ML Data Lineage Tracking."""
 
-__version__ = "0.8.2"
+__version__ = "0.9.0"
 
 from .core import TransformationRecord
 from .core.tracker import UnifiedTracker
