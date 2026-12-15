@@ -2,36 +2,31 @@
 
 All notable changes to AutoLineage will be documented in this file.
 
-## Unreleased
+## v0.9.0 (2026-12-15)
 
 ### Added
 - ``AUTOLINEAGE_REDACT`` (default on) redacts literal values in recorded parameters before they are written to a baseline JSON file. Set ``AUTOLINEAGE_REDACT=0`` to keep the pre-0.9 behaviour. Filter source-line text is stored only when ``AUTOLINEAGE_SOURCE_TEXT=1``.
 - ``autolineage check`` groups duplicate violations, sorts by the earliest step in the run, and accepts ``--max-violations N`` (default 20).
 - ``SECURITY.md`` documents redaction, child-process temp files, and vulnerability contact (TODO-KISHAN-EMAIL).
 - README and quickstart lead with ``baseline`` / ``check``. Analyzer, visualization, and related APIs are marked Experimental; ``LineageAnalyzer`` emits ``ExperimentalWarning`` once per process.
-
-### Fixed
-- ``LineageAnalyzer`` no longer treats intentional row-changing operations (``groupby.*``, ``pivot_table``, ``drop_duplicates``, ``value_counts``, ``describe``, and similar) as data-loss anomalies. ``localize_root_cause("f1_score")`` refuses with a clear message when that metric was not recorded. Root-cause results include ``source_file`` / ``source_line`` when the record has them.
-- Child-process records travel as JSON temp files (``al-proc-*.json``), not pickle.
-
-### Notes
-- Very early CLI versions used ``exec``; exact version range: TODO-KISHAN-CONFIRM.
-
-## v0.8.2 (2026-11-21)
+- `docs/ONBOARDING.md` and GitHub issue forms for a bug, a silent failure, and a feature request.
+- `benchmarks/real/SELECTION_RULE.md` for any scoring run after the frozen study. The frozen protocol and its result files are unchanged.
+- Published hook counts match a live `install_all`: pandas-io 10, pandas-transforms 60, scikit-learn 235, PySpark 49 (PySpark 4.3.0).
 
 ### Fixed
 - Restarting tracking rebinds a name that still points at a hook from the previous install. `f1_score` and `train_test_split` imported while tracking was on, then used again after `stop_tracking()` and `start_tracking()`, are recorded on the new tracker. Internal calls those functions make, such as `LabelEncoder` inside a metric, stay off the graph.
 - The README quickstart no longer reads a `data.csv` that the repository does not contain. The sample script uses the Wisconsin breast cancer dataset shipped with scikit-learn.
 - `to_jupyter` tells you the exact install command when IPython is missing: `pip install "autolineage[jupyter]"`. The notebook's install cell requests that extra. IPython stays out of the base install.
+- ``LineageAnalyzer`` no longer treats intentional row-changing operations (``groupby.*``, ``pivot_table``, ``drop_duplicates``, ``value_counts``, ``describe``, and similar) as data-loss anomalies. ``localize_root_cause("f1_score")`` refuses with a clear message when that metric was not recorded. Root-cause results include ``source_file`` / ``source_line`` when the record has them.
+- Child-process records travel as JSON temp files (``al-proc-*.json``), not pickle.
 
 ### Removed
 - Overhead figures that this release does not reproduce, including the microbenchmark table in the README, the release notes, and `paper.md`.
 - The synthetic check-suite score table. It is not a result. The notes moved to `tests/regression/check_suite_notes.md`. `docs/benchmarks.md` no longer reports it. The planted-bug pipeline stays a regression test under `tests/regression/planted_bugs/`.
 
-### Added
-- `docs/ONBOARDING.md` and GitHub issue forms for a bug, a silent failure, and a feature request.
-- `benchmarks/real/SELECTION_RULE.md` for any scoring run after the frozen study. The frozen protocol and its result files are unchanged.
-- Published hook counts match a live `install_all`: pandas-io 10, pandas-transforms 60, scikit-learn 235, PySpark 49 (PySpark 4.3.0).
+### Notes
+- Very early CLI versions used ``exec``; exact version range: TODO-KISHAN-CONFIRM.
+- The prepared 0.8.2 work was never published on its own; it ships in 0.9.0.
 
 ## v0.8.1 (2026-11-15)
 
