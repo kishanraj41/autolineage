@@ -10,6 +10,9 @@ All notable changes to AutoLineage will be documented in this file.
 - ``SECURITY.md`` documents redaction, child-process temp files, and vulnerability contact (TODO-KISHAN-EMAIL).
 - README and quickstart lead with ``baseline`` / ``check``. Analyzer, visualization, and related APIs are marked Experimental; ``LineageAnalyzer`` emits ``ExperimentalWarning`` once per process.
 
+### Fixed
+- ``LineageAnalyzer`` no longer treats intentional row-changing operations (``groupby.*``, ``pivot_table``, ``drop_duplicates``, ``value_counts``, ``describe``, and similar) as data-loss anomalies. ``localize_root_cause("f1_score")`` refuses with a clear message when that metric was not recorded. Root-cause results include ``source_file`` / ``source_line`` when the record has them.
+
 ### Notes
 - Very early CLI versions used ``exec``; exact version range: TODO-KISHAN-CONFIRM.
 
