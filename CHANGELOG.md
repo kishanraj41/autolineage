@@ -12,6 +12,7 @@ All notable changes to AutoLineage will be documented in this file.
 
 ### Fixed
 - ``LineageAnalyzer`` no longer treats intentional row-changing operations (``groupby.*``, ``pivot_table``, ``drop_duplicates``, ``value_counts``, ``describe``, and similar) as data-loss anomalies. ``localize_root_cause("f1_score")`` refuses with a clear message when that metric was not recorded. Root-cause results include ``source_file`` / ``source_line`` when the record has them.
+- Child-process records travel as JSON temp files (``al-proc-*.json``), not pickle.
 
 ### Notes
 - Very early CLI versions used ``exec``; exact version range: TODO-KISHAN-CONFIRM.

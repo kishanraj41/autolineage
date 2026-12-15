@@ -26,7 +26,7 @@ Paths in the baseline are stored relative to the script directory when possible.
 
 ## Child-process temp files
 
-When a tracked script starts a child process with `multiprocessing` or `multiprocess` after tracking is on, the child writes its records to a temporary file under the system temp directory (prefix `al-proc-`, suffix `.pkl` in the current release). The parent reads that file when the child is joined and then deletes it. Files that outlive a crash may remain until the OS clears the temp directory; do not put secrets into process payloads beyond what the recorded operations already capture.
+When a tracked script starts a child process with `multiprocessing` or `multiprocess` after tracking is on, the child writes its records as JSON to a temporary file under the system temp directory (prefix `al-proc-`, suffix `.json`), with restrictive permissions where the OS allows (`0o600`). The parent reads that file when the child is joined and then deletes it. Files that outlive a crash may remain until the OS clears the temp directory; do not put secrets into process payloads beyond what the recorded operations already capture.
 
 ## Reporting a vulnerability
 

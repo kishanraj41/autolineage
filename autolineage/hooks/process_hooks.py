@@ -13,8 +13,8 @@ into the parent tracker.
 """
 
 import atexit
+import json
 import os
-import pickle
 import tempfile
 import threading
 from functools import wraps
@@ -71,8 +71,12 @@ def _patch(process_cls) -> None:
         target = getattr(self, "_target", None)
         if target is None or getattr(target, "_autolineage_child", False):
             return
-        fd, path = tempfile.mkstemp(prefix="al-proc-", suffix=".pkl")
+        fd, path = tempfile.mkstemp(prefix="al-proc-", suffix=".json")
         os.close(fd)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
         self._al_path = path
         with _LOCK:
             # The pid is the collector. A forked child inherits this map and
@@ -176,17 +180,27 @@ def _rebind_loaded_user_modules(registry) -> None:
 
 
 def _write_records(path, records) -> None:
+    from autolineage.checks import _jsonable_record
+
     payload = []
     for rec in records:
         try:
-            payload.append(rec.to_dict())
+            payload.append(_jsonable_record(rec, root=None))
         except Exception:
             continue
     tmp = path + ".tmp"
     try:
-        with open(tmp, "wb") as handle:
-            pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
         os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     except Exception:
         try:
             os.remove(tmp)
@@ -208,8 +222,8 @@ def _collect(path) -> None:
     if not pending and not os.path.exists(path):
         return
     try:
-        with open(path, "rb") as handle:
-            payload = pickle.load(handle)
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
     except Exception:
         payload = []
     finally:
