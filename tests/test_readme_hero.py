@@ -1,4 +1,4 @@
-"""The first Python block in the README runs without any file the user has to create."""
+"""The README Experimental Python block runs without a local data file."""
 
 import re
 import subprocess
@@ -10,8 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_readme_hero_runs_in_a_clean_directory(tmp_path):
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    match = re.search(r"```python\n(.*?)```", readme, re.S)
-    assert match, "README has no Python block"
+    experimental = readme.split("## Experimental", 1)
+    assert len(experimental) == 2, "README needs an Experimental section"
+    match = re.search(r"```python\n(.*?)```", experimental[1], re.S)
+    assert match, "Experimental section has no Python block"
+    assert "load_breast_cancer" in match.group(1)
     script = tmp_path / "hero.py"
     script.write_text(match.group(1), encoding="utf-8")
     completed = subprocess.run(

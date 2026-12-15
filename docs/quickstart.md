@@ -1,8 +1,10 @@
 # Quickstart
 
-The shortest path is the README: it opens with a one-import example, the install line, and a 30-second Colab notebook you can run without installing anything.
+AutoLineage is a zero-config regression test for data pipelines: record a good run, compare later runs, fail CI on silent damage.
 
 - README: https://github.com/kishanraj41/autolineage#readme
+- Onboarding: [docs/ONBOARDING.md](ONBOARDING.md)
+- Security: [SECURITY.md](../SECURITY.md)
 - API reference: [docs/api.md](api.md)
 - Colab notebook: https://colab.research.google.com/github/kishanraj41/autolineage/blob/main/examples/quickstart.ipynb
 
@@ -13,7 +15,24 @@ pip install "autolineage[sklearn]"     # pandas + scikit-learn hooks
 pip install "autolineage[all]"         # adds PySpark hooks and Jupyter extras
 ```
 
-## One import
+## CLI: baseline and check
+
+```bash
+autolineage baseline pipeline.py -o baseline.json
+autolineage check pipeline.py --baseline baseline.json
+```
+
+Exit code 0 means the checks passed. Exit code 1 means a check failed. Exit code 2 means the script failed, the baseline could not be read, or nothing was recorded.
+
+Pass script arguments after `--`:
+
+```bash
+autolineage check pipeline.py --baseline baseline.json -- --input data.csv
+```
+
+Cap printed groups with `--max-violations N` (default 20).
+
+## One import (optional tracking API)
 
 ```python
 import autolineage.auto                # must come before you import tracked symbols
@@ -27,35 +46,32 @@ from sklearn.metrics import f1_score
 from autolineage.auto import get_tracker
 tracker = get_tracker()
 print(tracker)                         # summary of recorded operations
-tracker.visualize("trace.html")        # interactive graph, self-contained HTML
-tracker.to_mermaid()                   # or Graphviz: tracker.to_dot()
+tracker.visualize("trace.html")        # interactive graph (Experimental)
 ```
 
-`import autolineage.auto` patches pandas, scikit-learn and PySpark at import time. A symbol your script imports *before* that line (for example `from sklearn.metrics import f1_score`) is rebound to the tracked version automatically, with a warning; a symbol imported early inside another module is not, and bypasses the hook. Putting `import autolineage.auto` first avoids both.
+`import autolineage.auto` patches pandas, scikit-learn and PySpark at import time. A symbol your script imports *before* that line is rebound in `__main__` automatically, with a warning; a symbol imported early inside another module is not. Putting `import autolineage.auto` first avoids both.
 
-## Catch a silent regression
+## Experimental analyzer
 
 ```python
 from autolineage.core.analyzer import LineageAnalyzer
+from autolineage.auto import get_tracker
 
-# healthy run
 analyzer = LineageAnalyzer(get_tracker())
-analyzer.save_fingerprint("baseline.json")
-
-# later run, fresh process
-analyzer = LineageAnalyzer(get_tracker())
-analyzer.load_baseline("baseline.json")
+analyzer.save_fingerprint("fingerprint.json")
+analyzer.load_baseline("fingerprint.json")
 for a in analyzer.detect_anomalies():
     print(a.severity, a.message)
-print(analyzer.localize_root_cause("f1_score").explanation)
 ```
+
+Prefer the CLI baseline/check format for CI. Analyzer fingerprints are a separate file format.
 
 ## Runnable examples
 
-- `examples/pipeline.py`: the 22-line script from the README recording; writes `trace.html`.
-- `examples/anomaly_demo.py`: runs a pipeline clean, then with a planted filter bug, and localizes the bug. This is the hero GIF.
+- `examples/pipeline.py`: breast-cancer script; writes `trace.html`.
+- `examples/anomaly_demo.py`: clean run, then a planted filter bug.
 - `examples/quickstart.ipynb`: the Colab notebook.
 
-## Not a CLI
+## History note
 
-Earlier versions (0.1 to 0.3) shipped a `lineage` command-line tool, a SQLite-backed `DatasetTracker` and an EU AI Act compliance reporter. Those were removed in v0.4.1 and are not coming back in that form; the library is a Python API only. If you need an exported artifact, `tracker.visualize("trace.html")` and `LineageAnalyzer.save_fingerprint()` write self-contained files.
+Earlier versions (0.1 to 0.3) shipped a `lineage` command-line tool, a SQLite-backed `DatasetTracker` and an EU AI Act compliance reporter. Those were removed in v0.4.1. The current CLI is `autolineage baseline` / `autolineage check` only.

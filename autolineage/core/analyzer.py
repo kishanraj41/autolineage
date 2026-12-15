@@ -1,19 +1,27 @@
 """
 Lineage Analyzer: Anomaly Detection and Root Cause Localization.
 
-Primary research contribution. Actively DETECTS when a pipeline's
-behavior deviates from baseline and LOCALIZES which transformation
-caused the problem. No existing tool does this on ML pipeline lineage.
+Experimental. Prefer ``autolineage baseline`` / ``autolineage check`` for
+CI regressions. The analyzer detects when a pipeline's behavior diverges
+from a fingerprint and ranks operations that may explain a metric drop.
 """
 
 import difflib
 import json
 import os
+import warnings
 from datetime import datetime
 from dataclasses import dataclass, field, asdict
 from typing import List, Dict, Any, Optional, Tuple
 
 from . import TransformationRecord
+
+
+class ExperimentalWarning(UserWarning):
+    """Raised once per process when :class:`LineageAnalyzer` is constructed."""
+
+
+_EXPERIMENTAL_WARNED = False
 
 
 def _occurrence_keys(ops: List[str]) -> List[str]:
@@ -187,7 +195,10 @@ class RunFingerprint:
 
 
 class LineageAnalyzer:
-    """Analyzes lineage records to detect anomalies and localize root causes.
+    """Experimental analyzer for anomalies and root-cause heuristics.
+
+    Prefer the CLI checks for CI. Constructing this class emits
+    :class:`ExperimentalWarning` once per process.
 
     Usage::
 
@@ -222,6 +233,15 @@ class LineageAnalyzer:
     MEMBERSHIP_WEIGHT = 0.4
 
     def __init__(self, tracker, thresholds: Dict[str, Any] = None):
+        global _EXPERIMENTAL_WARNED
+        if not _EXPERIMENTAL_WARNED:
+            warnings.warn(
+                "LineageAnalyzer is experimental. Prefer "
+                "`autolineage baseline` / `autolineage check` for CI.",
+                ExperimentalWarning,
+                stacklevel=2,
+            )
+            _EXPERIMENTAL_WARNED = True
         self._tracker = tracker
         self._thresholds = {**self.DEFAULT_THRESHOLDS, **(thresholds or {})}
         self._baseline: Optional[RunFingerprint] = None
