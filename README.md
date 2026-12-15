@@ -78,7 +78,7 @@ Five incident checks compare a run with a saved baseline and exit non-zero on a 
 ## What it writes to disk
 
 - **`baseline.json`** — records from a good run, plus any contract you passed. With redaction on (default), literal values in parameters are placeholders; column names, shapes, row counts, dtypes, and null rates stay. Set `AUTOLINEAGE_REDACT=0` to keep literals. Filter source-line text is stored only when `AUTOLINEAGE_SOURCE_TEXT=1`. File paths are stored relative to the script directory.
-- **Temp files for child processes** — when a tracked script starts a child with `multiprocessing` / `multiprocess`, records travel through a temp file under the system temp directory (`al-proc-*.pkl` today) and are deleted after the parent joins the child. See [`SECURITY.md`](SECURITY.md).
+- **Temp files for child processes** — when a tracked script starts a child with `multiprocessing` / `multiprocess`, records travel as JSON under the system temp directory (`al-proc-*.json`) and are deleted after the parent joins the child. See [`SECURITY.md`](SECURITY.md).
 - **Optional HTML / DOT / Mermaid** — only if you call visualization APIs (Experimental).
 
 ## Known limits
