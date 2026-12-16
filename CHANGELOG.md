@@ -7,7 +7,7 @@ All notable changes to AutoLineage will be documented in this file.
 ### Added
 - ``AUTOLINEAGE_REDACT`` (default on) redacts literal values in recorded parameters before they are written to a baseline JSON file. Set ``AUTOLINEAGE_REDACT=0`` to keep the pre-0.9 behaviour. Filter source-line text is stored only when ``AUTOLINEAGE_SOURCE_TEXT=1``.
 - ``autolineage check`` groups duplicate violations, sorts by the earliest step in the run, and accepts ``--max-violations N`` (default 20).
-- ``SECURITY.md`` documents redaction, child-process temp files, and vulnerability contact (TODO-KISHAN-EMAIL).
+- ``SECURITY.md`` documents redaction, child-process temp files, and how to report a vulnerability.
 - README and quickstart lead with ``baseline`` / ``check``. Analyzer, visualization, and related APIs are marked Experimental; ``LineageAnalyzer`` emits ``ExperimentalWarning`` once per process.
 - `docs/ONBOARDING.md` and GitHub issue forms for a bug, a silent failure, and a feature request.
 - `benchmarks/real/SELECTION_RULE.md` for any scoring run after the frozen study. The frozen protocol and its result files are unchanged.
@@ -25,7 +25,7 @@ All notable changes to AutoLineage will be documented in this file.
 - The synthetic check-suite score table. It is not a result. The notes moved to `tests/regression/check_suite_notes.md`. `docs/benchmarks.md` no longer reports it. The planted-bug pipeline stays a regression test under `tests/regression/planted_bugs/`.
 
 ### Notes
-- Very early CLI versions used ``exec``; exact version range: TODO-KISHAN-CONFIRM.
+- CLI versions 0.1.0, 0.2.0 and 0.3.0 ran the target script with Python's ``exec()`` (``autolineage/cli.py``). 0.4.1 replaced it. If you still use one of those versions, upgrade.
 - The prepared 0.8.2 work was never published on its own; it ships in 0.9.0.
 
 ## v0.8.1 (2026-11-15)

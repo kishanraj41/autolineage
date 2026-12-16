@@ -30,4 +30,4 @@ When a tracked script starts a child process with `multiprocessing` or `multipro
 
 ## Reporting a vulnerability
 
-Email **TODO-KISHAN-EMAIL** with a description of the issue and steps to reproduce. Do not open a public GitHub issue for an unfixed vulnerability.
+Email **kishanraj41@gmail.com** with a description of the issue and steps to reproduce. Do not open a public GitHub issue for an unfixed vulnerability.
