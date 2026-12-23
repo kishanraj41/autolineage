@@ -7,7 +7,7 @@ from typing import Dict, Any, Callable, Optional
 from ..privacy import redact_enabled, source_text_enabled
 from . import (
     BaseHookProvider, _ThreadState, _is_library_frame, _library_worker_thread,
-    _source_stamp_enabled,
+    _skip_library_caller, _source_stamp_enabled,
 )
 
 
@@ -221,7 +221,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, *args, **kwargs):
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(self_df, *args, **kwargs)
             provider._hook_depth += 1
             rows_before = len(self_df) if hasattr(self_df, '__len__') else None
@@ -277,7 +277,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(arg, *args, **kwargs):
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(arg, *args, **kwargs)
             provider._hook_depth += 1
             try:
@@ -325,7 +325,7 @@ class PandasTransformHooks(BaseHookProvider):
             # Same reentrancy rule as the method hooks: get_dummies calls
             # concat / __getitem__ / drop internally, and those must not
             # become separate top-level records.
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(data, *args, **kwargs)
             provider._hook_depth += 1
             try:
@@ -371,7 +371,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(*args, **kwargs):
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(*args, **kwargs)
             provider._hook_depth += 1
             try:
@@ -411,7 +411,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(objs, *args, **kwargs):
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(objs, *args, **kwargs)
             provider._hook_depth += 1
             try:
@@ -454,6 +454,8 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_gb, *args, **kwargs):
+            if provider._nested() or _skip_library_caller():
+                return orig_fn(self_gb, *args, **kwargs)
             result, duration = provider._timed(orig_fn, self_gb, *args, **kwargs)
             import pandas as pd
             target = result
@@ -486,7 +488,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, key):
-            if provider._nested():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(self_df, key)
             provider._hook_depth += 1
             try:
@@ -529,7 +531,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, key, value):
-            if provider._nested() or not isinstance(key, str) or _called_from_library():
+            if provider._nested() or not isinstance(key, str) or _skip_library_caller():
                 return orig_fn(self_df, key, value)
             parent_lid = provider._get_or_assign(self_df, source="untracked")
             provider._hook_depth += 1
@@ -565,7 +567,7 @@ class PandasTransformHooks(BaseHookProvider):
         def hooked(self_s, *args, **kwargs):
             # pandas casts series internally all the time. Only a cast the
             # user's own code issued is a step of the pipeline.
-            if provider._nested() or _called_from_library():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(self_s, *args, **kwargs)
             provider._hook_depth += 1
             try:
@@ -598,7 +600,7 @@ class PandasTransformHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_s, arg, *args, **kwargs):
-            if provider._nested() or _called_from_library():
+            if provider._nested() or _skip_library_caller():
                 return orig_fn(self_s, arg, *args, **kwargs)
             provider._hook_depth += 1
             try:

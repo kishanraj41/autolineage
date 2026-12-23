@@ -3,7 +3,10 @@
 import sys
 from functools import wraps
 from typing import Dict, Any, List, Optional
-from . import BaseHookProvider, _ThreadState, _is_library_frame, _library_worker_thread
+from . import (
+    BaseHookProvider, _ThreadState, _is_library_frame, _library_worker_thread,
+    _skip_library_caller, _track_libraries_enabled,
+)
 
 _METRIC_FUNCTIONS = [
     'accuracy_score', 'balanced_accuracy_score',
@@ -168,6 +171,8 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig)
         def hooked(*arrays, **kwargs):
+            if _skip_library_caller():
+                return orig(*arrays, **kwargs)
             result, duration = provider._timed(orig, *arrays, **kwargs)
             params = provider._safe_params({
                 'test_size': kwargs.get('test_size'),
@@ -232,7 +237,7 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_est, X, y=None, **kwargs):
-            if not provider._enter():
+            if (provider._hook_depth == 0 and _skip_library_caller()) or not provider._enter():
                 return orig_fn(self_est, X, y, **kwargs)
             try:
                 result, duration = provider._timed(orig_fn, self_est, X, y, **kwargs)
@@ -272,7 +277,7 @@ class SklearnHooks(BaseHookProvider):
             # Nested predicts (each tree inside a forest) are not recorded.
             # A classifier called by a Pipeline still is: the pipeline is a
             # composite and does not set ``_estimator_depth``.
-            if not provider._enter():
+            if (provider._hook_depth == 0 and _skip_library_caller()) or not provider._enter():
                 return orig_fn(self_est, X, **kwargs)
             try:
                 result, duration = provider._timed(orig_fn, self_est, X, **kwargs)
@@ -301,7 +306,7 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_est, X, y, **kwargs):
-            if not provider._enter():
+            if (provider._hook_depth == 0 and _skip_library_caller()) or not provider._enter():
                 return orig_fn(self_est, X, y, **kwargs)
             try:
                 result, duration = provider._timed(orig_fn, self_est, X, y, **kwargs)
@@ -351,7 +356,7 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_t, X, y=None, **kwargs):
-            if not provider._enter(composite=composite):
+            if (provider._hook_depth == 0 and _skip_library_caller()) or not provider._enter(composite=composite):
                 return orig_fn(self_t, X, y, **kwargs) if y is not None else orig_fn(self_t, X, **kwargs)
             try:
                 if y is not None:
@@ -379,7 +384,7 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_t, X, y=None, **kwargs):
-            if not provider._enter(composite=composite):
+            if (provider._hook_depth == 0 and _skip_library_caller()) or not provider._enter(composite=composite):
                 return orig_fn(self_t, X, y, **kwargs) if y is not None else orig_fn(self_t, X, **kwargs)
             try:
                 if y is not None:
@@ -433,7 +438,7 @@ class SklearnHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_search, X, y=None, **kwargs):
-            if provider._internal():
+            if provider._internal() or _skip_library_caller():
                 return orig_fn(self_search, X, y, **kwargs)
             provider._suppress = True
             try:
@@ -520,12 +525,13 @@ class SklearnHooks(BaseHookProvider):
                 return None
             if provider._internal():
                 return None
-            try:
-                caller = sys._getframe(1).f_code.co_filename
-            except ValueError:
-                return None
-            if _is_library_frame(caller):
-                return None
+            if not _track_libraries_enabled():
+                try:
+                    caller = sys._getframe(1).f_code.co_filename
+                except ValueError:
+                    return None
+                if _is_library_frame(caller):
+                    return None
             params = {}
             try:
                 params = provider._safe_params(self_est.get_params(deep=False))
@@ -564,7 +570,7 @@ class SklearnHooks(BaseHookProvider):
                 def hooked(y_true, y_pred, *args, **kwargs):
                     # Recording this call sets estimator depth so a
                     # LabelEncoder used inside the metric is not its own node.
-                    if not provider._enter():
+                    if _skip_library_caller() or not provider._enter():
                         return orig_fn(y_true, y_pred, *args, **kwargs)
                     try:
                         result, duration = provider._timed(

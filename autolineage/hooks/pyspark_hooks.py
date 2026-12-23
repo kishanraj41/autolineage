@@ -1,7 +1,7 @@
 """PySpark hook provider. Transforms, I/O, groupBy, join, actions."""
 
 from functools import wraps
-from . import BaseHookProvider
+from . import BaseHookProvider, _skip_library_caller
 
 _TRANSFORM_METHODS = [
     'filter', 'where', 'select', 'withColumn', 'withColumnRenamed',
@@ -137,7 +137,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_df, *args, **kwargs)
             provider._in_hook = True
             try:
@@ -165,7 +165,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, other, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_df, other, *args, **kwargs)
             provider._in_hook = True
             try:
@@ -192,7 +192,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_gd, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_gd, *args, **kwargs)
             provider._in_hook = True
             try:
@@ -219,7 +219,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_reader, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_reader, *args, **kwargs)
             provider._in_hook = True
             try:
@@ -245,7 +245,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_writer, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_writer, *args, **kwargs)
             provider._in_hook = True
             try:
@@ -268,7 +268,7 @@ class PySparkHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, *args, **kwargs):
-            if provider._in_hook:
+            if provider._in_hook or _skip_library_caller():
                 return orig_fn(self_df, *args, **kwargs)
             provider._in_hook = True
             try:

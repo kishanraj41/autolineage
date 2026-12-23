@@ -2,6 +2,11 @@
 
 All notable changes to AutoLineage will be documented in this file.
 
+## Unreleased
+
+### Changed
+- Calls whose direct caller is an installed third-party library are now skipped by default across all hook providers. Set ``AUTOLINEAGE_TRACK_LIBRARIES=1`` to opt in to recording library-internal calls, or set ``AUTOLINEAGE_USER_PACKAGES=pkg1,pkg2`` to treat named pip-installed packages as your own code. **Re-record existing baselines** (`autolineage baseline ...`) if your pipelines invoke third-party libraries that previously emitted internal records.
+
 ## v0.9.0 (2026-12-15)
 
 ### Added
