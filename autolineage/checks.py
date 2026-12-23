@@ -341,19 +341,42 @@ def row_conservation(current: Sequence[TransformationRecord],
         if rate is None:
             continue
         base_rate = _row_rate(partner)
+        rate_diverged = True
         if base_rate is None:
             if abs(rate) <= ROW_RATE_TOLERANCE:
-                continue
+                rate_diverged = False
             expected = "no baseline step"
         elif abs(rate - base_rate) <= ROW_RATE_TOLERANCE:
-            continue
+            rate_diverged = False
         else:
             expected = _row_phrase(partner)
-        found.append(_violation(
-            "row_conservation", rec,
-            f"rows {_row_phrase(rec)}, baseline {expected}",
-        ))
+        if rate_diverged:
+            found.append(_violation(
+                "row_conservation", rec,
+                f"rows {_row_phrase(rec)}, baseline {expected}",
+            ))
+        elif rec.operation == "merge" and partner is not None:
+            merge_issue = _merge_quality_regression(rec, partner)
+            if merge_issue is not None:
+                found.append(_violation("row_conservation", rec, merge_issue))
     return found
+
+
+def _merge_quality_regression(rec: TransformationRecord,
+                              partner: TransformationRecord) -> Optional[str]:
+    """Flag a merge whose unmatched or duplicated row count worsened vs baseline."""
+    parts: List[str] = []
+    cur_unm = _meta_int(rec, "unmatched_rows")
+    base_unm = _meta_int(partner, "unmatched_rows")
+    if cur_unm is not None and base_unm is not None and cur_unm > base_unm:
+        parts.append(f"unmatched rows {cur_unm} (baseline {base_unm})")
+    cur_dup = _meta_int(rec, "duplicated_rows")
+    base_dup = _meta_int(partner, "duplicated_rows")
+    if cur_dup is not None and base_dup is not None and cur_dup > base_dup:
+        parts.append(f"duplicated rows {cur_dup} (baseline {base_dup})")
+    if not parts:
+        return None
+    return "merge " + ", ".join(parts)
 
 
 def null_rate_after_coerce(current: Sequence[TransformationRecord],
@@ -554,6 +577,15 @@ def _meta_float(rec: Optional[TransformationRecord], key: str) -> Optional[float
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
+
+
+def _meta_int(rec: Optional[TransformationRecord], key: str) -> Optional[int]:
+    if rec is None:
+        return None
+    value = (rec.metadata or {}).get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
 
 
 def _metric_runs(records: Sequence[TransformationRecord]

@@ -2,8 +2,9 @@
 
 import linecache
 import sys
+import threading
 from functools import wraps
-from typing import Dict, Any, Callable, Optional
+from typing import Dict, Any, Callable, Optional, Tuple
 from ..privacy import redact_enabled, source_text_enabled
 from . import (
     BaseHookProvider, _ThreadState, _is_library_frame, _library_worker_thread,
@@ -92,6 +93,52 @@ _GROUPBY_AGG_METHODS = [
 ]
 
 
+def _compute_merge_counts(l_idx, r_idx, n_left: int, n_right: int,
+                          how: str) -> Optional[Tuple[int, int]]:
+    """Compute ``(unmatched_rows, duplicated_rows)`` from pandas join indexers.
+
+    Reads only positional integer indexers and row counts, never key values.
+    """
+    if how == "cross":
+        return None
+    import numpy as np
+
+    if how == "right":
+        primary_n = n_right
+        primary_idx, other_idx = r_idx, l_idx
+    else:
+        primary_n = n_left
+        primary_idx, other_idx = l_idx, r_idx
+
+    if primary_n <= 0:
+        return (0, 0)
+
+    if primary_idx is None:
+        if other_idx is None:
+            return (0, 0)
+        unmatched = int(np.count_nonzero(other_idx == -1))
+        return (unmatched, 0)
+
+    if how == "inner":
+        matched_primary = primary_idx
+    elif other_idx is None:
+        mask = primary_idx >= 0
+        matched_primary = primary_idx if mask.all() else primary_idx[mask]
+    else:
+        mask = (primary_idx >= 0) & (other_idx >= 0)
+        matched_primary = primary_idx if mask.all() else primary_idx[mask]
+
+    if len(matched_primary) == 0:
+        return (primary_n, 0)
+
+    seen = np.zeros(primary_n, dtype=np.bool_)
+    seen[matched_primary] = True
+    unique_matched = int(np.count_nonzero(seen))
+    unmatched = primary_n - unique_matched
+    duplicated = len(matched_primary) - unique_matched
+    return (unmatched, duplicated)
+
+
 class PandasTransformHooks(BaseHookProvider):
     name = "pandas-transforms"
     required_package = "pandas"
@@ -102,6 +149,8 @@ class PandasTransformHooks(BaseHookProvider):
         # (e.g. drop_duplicates calls __getitem__ internally). It is kept
         # per thread: one shared counter drops concurrent calls.
         self._state = _ThreadState()
+        self._merge_tls = threading.local()
+        self._orig_merge_join_info = None
 
     @property
     def _hook_depth(self) -> int:
@@ -187,11 +236,28 @@ class PandasTransformHooks(BaseHookProvider):
         setattr(pd.Series, 'astype', self._make_series_astype_hook(orig_astype))
         count += 1
 
+        try:
+            from pandas.core.reshape.merge import _MergeOperation
+            if hasattr(_MergeOperation, '_get_join_info'):
+                orig_gji = _MergeOperation._get_join_info
+                self._orig_merge_join_info = (_MergeOperation, orig_gji)
+                _MergeOperation._get_join_info = self._make_merge_join_info_hook(orig_gji)
+        except Exception:
+            self._orig_merge_join_info = None
+
         return count
 
     def uninstall(self) -> None:
         import pandas as pd
         from pandas.core.groupby import DataFrameGroupBy, SeriesGroupBy
+
+        if self._orig_merge_join_info is not None:
+            cls, orig_gji = self._orig_merge_join_info
+            try:
+                cls._get_join_info = orig_gji
+            except Exception:
+                pass
+            self._orig_merge_join_info = None
 
         for method_name in _TRANSFORM_METHODS:
             self._restore_original(pd.DataFrame, method_name)
@@ -366,6 +432,26 @@ class PandasTransformHooks(BaseHookProvider):
             return result
         return hooked
 
+    def _make_merge_join_info_hook(self, orig_fn):
+        provider = self
+
+        @wraps(orig_fn)
+        def hooked(merge_op, *args, **kwargs):
+            result = orig_fn(merge_op, *args, **kwargs)
+            if getattr(provider._merge_tls, "capture", False):
+                provider._merge_tls.capture = False
+                try:
+                    _, l_idx, r_idx = result
+                    provider._merge_tls.stats = _compute_merge_counts(
+                        l_idx, r_idx,
+                        len(merge_op.left), len(merge_op.right),
+                        getattr(merge_op, "how", "inner"),
+                    )
+                except Exception:
+                    provider._merge_tls.stats = None
+            return result
+        return hooked
+
     def _make_merge_hook(self, orig_fn):
         provider = self
 
@@ -374,10 +460,16 @@ class PandasTransformHooks(BaseHookProvider):
             if provider._nested():
                 return orig_fn(*args, **kwargs)
             provider._hook_depth += 1
+            capture = kwargs.get('how') != 'cross'
+            provider._merge_tls.capture = capture
+            provider._merge_tls.stats = None
             try:
                 result, duration = provider._timed(orig_fn, *args, **kwargs)
             finally:
+                provider._merge_tls.capture = False
                 provider._hook_depth -= 1
+            merge_stats = getattr(provider._merge_tls, "stats", None)
+            provider._merge_tls.stats = None
             import pandas as pd
             if isinstance(result, pd.DataFrame):
                 left = args[0] if len(args) > 0 else kwargs.get('left')
@@ -391,6 +483,10 @@ class PandasTransformHooks(BaseHookProvider):
                 params = {k: kwargs[k] for k in ('on', 'how', 'left_on', 'right_on') if k in kwargs}
                 left_cols = provider._cols(left)
                 added, removed = provider._col_diff(left_cols, result.columns)
+                meta = {}
+                if merge_stats is not None:
+                    meta["unmatched_rows"] = merge_stats[0]
+                    meta["duplicated_rows"] = merge_stats[1]
                 rec = provider._make_record(
                     category="transform", operation="merge",
                     parent_ids=parent_ids, child_id=child_lid,
@@ -400,7 +496,8 @@ class PandasTransformHooks(BaseHookProvider):
                     input_columns=left_cols, output_columns=provider._cols(result),
                     columns_added=added, columns_removed=removed,
                     rows_before=len(left) if hasattr(left, '__len__') else None,
-                    rows_after=len(result), duration_ms=duration)
+                    rows_after=len(result), duration_ms=duration,
+                    metadata=meta)
                 rec._observed = result
                 provider._emit(rec)
             return result
