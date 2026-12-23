@@ -110,14 +110,31 @@ def main(argv=None) -> int:
     if args.command == "hooks":
         entries = HookRegistry().list_hooks()
         total = sum(entry["count"] for entry in entries)
+        errors = [
+            {"provider": entry["provider"], "error": entry["error"]}
+            for entry in entries
+            if entry.get("error")
+        ]
         if args.as_json:
-            print(json.dumps({"total": total, "providers": entries}, indent=2))
-            return 0
+            payload = {"total": total, "providers": entries}
+            if errors:
+                payload["errors"] = errors
+            print(json.dumps(payload, indent=2))
+            return EXIT_ERROR if errors else 0
         for entry in entries:
+            if entry.get("error"):
+                print(f"{entry['provider']} (error): {entry['error']}")
+                continue
             print(f"{entry['provider']} ({entry['count']}):")
             for target in entry["targets"]:
                 print(f"  {target}")
         print(f"total: {total} hooks across {len(entries)} provider(s)")
+        if errors:
+            print(
+                f"error: {len(errors)} hook provider(s) failed to list targets",
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
         return 0
 
     contract = load_contract(args.contract) if args.contract else None

@@ -92,8 +92,14 @@ class HookRegistry:
                 continue
             try:
                 targets = list(provider.list_targets())
-            except Exception:
-                targets = []
+            except Exception as exc:
+                entries.append({
+                    "provider": provider.name,
+                    "count": 0,
+                    "targets": [],
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
             entries.append({
                 "provider": provider.name,
                 "count": len(targets),
