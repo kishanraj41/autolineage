@@ -49,6 +49,34 @@ class PySparkHooks(BaseHookProvider):
             pass
         return actual_df, actual_reader, actual_writer, GroupedData
 
+    def list_targets(self) -> list[str]:
+        DF, Reader, Writer, GD = self._resolve_classes()
+        targets = []
+        for m in _TRANSFORM_METHODS:
+            if hasattr(DF, m):
+                targets.append(f"pyspark.sql.DataFrame.{m}")
+        for m in _UNION_METHODS:
+            if hasattr(DF, m):
+                targets.append(f"pyspark.sql.DataFrame.{m}")
+        for m in ('join', 'crossJoin'):
+            if hasattr(DF, m):
+                targets.append(f"pyspark.sql.DataFrame.{m}")
+        if hasattr(DF, 'groupBy'):
+            targets.append("pyspark.sql.DataFrame.groupBy")
+        for m in _GROUPBY_AGG_METHODS:
+            if hasattr(GD, m):
+                targets.append(f"pyspark.sql.GroupedData.{m}")
+        for m in _READER_METHODS:
+            if hasattr(Reader, m):
+                targets.append(f"pyspark.sql.DataFrameReader.{m}")
+        for m in _WRITER_METHODS:
+            if hasattr(Writer, m):
+                targets.append(f"pyspark.sql.DataFrameWriter.{m}")
+        for m in _ACTION_METHODS:
+            if hasattr(DF, m):
+                targets.append(f"pyspark.sql.DataFrame.{m}")
+        return targets
+
     def install(self, tracker) -> int:
         self._tracker = tracker
         self._df_cls, self._reader_cls, self._writer_cls, self._gd_cls = self._resolve_classes()

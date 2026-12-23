@@ -128,6 +128,82 @@ class SklearnHooks(BaseHookProvider):
         if not composite:
             self._estimator_depth = max(0, self._estimator_depth - 1)
 
+    def list_targets(self) -> List[str]:
+        """Return sklearn targets that install() would patch, without patching them."""
+        import importlib
+
+        targets: List[str] = []
+        seen: set = set()
+
+        def _add(key: str) -> None:
+            if key not in seen:
+                seen.add(key)
+                targets.append(key)
+
+        try:
+            import sklearn.model_selection as ms
+            if hasattr(ms, 'train_test_split'):
+                _add("sklearn.model_selection.train_test_split")
+        except ImportError:
+            pass
+
+        for module_path, class_names in _ESTIMATOR_MODULES:
+            try:
+                mod = importlib.import_module(module_path)
+            except ImportError:
+                continue
+            for class_name in class_names:
+                cls = getattr(mod, class_name, None)
+                if cls is None:
+                    continue
+                for method_name in ('fit', 'predict', 'predict_proba', 'score'):
+                    if hasattr(cls, method_name):
+                        _add(f"{module_path}.{class_name}.{method_name}")
+
+        for module_path, class_name in _PREPROCESSOR_CLASSES:
+            try:
+                mod = importlib.import_module(module_path)
+                cls = getattr(mod, class_name, None)
+            except (ImportError, AttributeError):
+                continue
+            if cls is None:
+                continue
+            for method_name in ('fit', 'transform', 'fit_transform'):
+                if hasattr(cls, method_name):
+                    _add(f"{module_path}.{class_name}.{method_name}")
+
+        try:
+            import sklearn.model_selection as ms
+            for class_name in _SEARCH_CLASSES:
+                cls = getattr(ms, class_name, None)
+                if cls is not None and hasattr(cls, 'fit'):
+                    _add(f"sklearn.model_selection.{class_name}.fit")
+        except ImportError:
+            pass
+
+        try:
+            import sklearn.metrics
+            for func_name in _METRIC_FUNCTIONS:
+                if hasattr(sklearn.metrics, func_name):
+                    _add(f"sklearn.metrics.{func_name}")
+        except ImportError:
+            pass
+
+        ctor_targets = []
+        for module_path, class_names in _ESTIMATOR_MODULES:
+            ctor_targets.extend((module_path, name) for name in class_names)
+        ctor_targets.extend(_PREPROCESSOR_CLASSES)
+        ctor_targets.extend(('sklearn.model_selection', name) for name in _SEARCH_CLASSES)
+        for module_path, class_name in ctor_targets:
+            try:
+                cls = getattr(importlib.import_module(module_path), class_name, None)
+            except ImportError:
+                continue
+            if cls is not None and '__init__' in cls.__dict__:
+                _add(f"{module_path}.{class_name}.__init__")
+
+        return targets
+
     def install(self, tracker) -> int:
         self._tracker = tracker
         count = 0

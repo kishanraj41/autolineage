@@ -115,6 +115,33 @@ class PandasTransformHooks(BaseHookProvider):
         """True when this call is an internal of another recorded call."""
         return self._state.hook_depth >= 1 or _library_worker_thread()
 
+    def list_targets(self) -> list[str]:
+        import pandas as pd
+        from pandas.core.groupby import DataFrameGroupBy, SeriesGroupBy
+
+        targets = []
+        for method_name in _TRANSFORM_METHODS:
+            if hasattr(pd.DataFrame, method_name):
+                targets.append(f"pandas.DataFrame.{method_name}")
+        if hasattr(pd.DataFrame, 'merge'):
+            targets.append("pandas.DataFrame.merge")
+        targets.extend(["pandas.merge", "pandas.concat", "pandas.get_dummies"])
+        for fn_name in ('to_datetime', 'to_numeric'):
+            if hasattr(pd, fn_name):
+                targets.append(f"pandas.{fn_name}")
+        targets.append("pandas.DataFrame.groupby")
+        for agg_method in _GROUPBY_AGG_METHODS:
+            for cls in (DataFrameGroupBy, SeriesGroupBy):
+                if hasattr(cls, agg_method):
+                    targets.append(f"pandas.core.groupby.{cls.__name__}.{agg_method}")
+        targets.extend([
+            "pandas.DataFrame.__getitem__",
+            "pandas.DataFrame.__setitem__",
+            "pandas.Series.map",
+            "pandas.Series.astype",
+        ])
+        return targets
+
     def install(self, tracker) -> int:
         import pandas as pd
         from pandas.core.groupby import DataFrameGroupBy, SeriesGroupBy

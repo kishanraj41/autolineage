@@ -83,6 +83,24 @@ class HookRegistry:
         """Names of the hook providers that are currently installed."""
         return [p.name for p in self._installed]
 
+    def list_hooks(self) -> List[Dict[str, Any]]:
+        """Describe hooks each available provider would install without patching."""
+        entries: List[Dict[str, Any]] = []
+        for module_path, class_name in _PROVIDERS:
+            provider = self._load_provider(module_path, class_name)
+            if provider is None or not provider.is_available():
+                continue
+            try:
+                targets = list(provider.list_targets())
+            except Exception:
+                targets = []
+            entries.append({
+                "provider": provider.name,
+                "count": len(targets),
+                "targets": targets,
+            })
+        return entries
+
     # ------------------------------------------------------------------
     # Early-bound imports
     # ------------------------------------------------------------------

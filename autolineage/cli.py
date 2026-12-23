@@ -9,12 +9,14 @@ passed to the script.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
 from .checks import Violation, capture_run, evaluate, load_contract, load_run, save_run
+from .hooks.registry import HookRegistry
 
 EXIT_VIOLATION = 1
 EXIT_ERROR = 2
@@ -93,7 +95,31 @@ def main(argv=None) -> int:
         help="maximum number of violation groups to print (default: 20)",
     )
 
+    hooks_cmd = sub.add_parser(
+        "hooks",
+        help="list hooks that would be installed, without patching anything",
+    )
+    hooks_cmd.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="emit hook inventory as JSON",
+    )
+
     args = parser.parse_args(argv)
+    if args.command == "hooks":
+        entries = HookRegistry().list_hooks()
+        total = sum(entry["count"] for entry in entries)
+        if args.as_json:
+            print(json.dumps({"total": total, "providers": entries}, indent=2))
+            return 0
+        for entry in entries:
+            print(f"{entry['provider']} ({entry['count']}):")
+            for target in entry["targets"]:
+                print(f"  {target}")
+        print(f"total: {total} hooks across {len(entries)} provider(s)")
+        return 0
+
     contract = load_contract(args.contract) if args.contract else None
     if args.command == "baseline":
         records, error = capture_run(args.script, contract, script_args)
