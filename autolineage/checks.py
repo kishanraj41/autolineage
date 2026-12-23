@@ -322,7 +322,9 @@ def row_conservation(current: Sequence[TransformationRecord],
 
     Merge fan-out and a truncation or filter that was not in the baseline
     both show up here, because both change ``rows_after`` relative to
-    ``rows_before``. A load has no rows before it, so it is compared with
+    ``rows_before``. When both runs have merge diagnostics, an increase in
+    unmatched or repeated left rows also fails even if the total stays the same.
+    A load has no rows before it, so it is compared with
     the baseline load: it fails when it returns fewer rows.
     """
     found = []
@@ -337,22 +339,25 @@ def row_conservation(current: Sequence[TransformationRecord],
                     f"loaded {rec.rows_after} rows, baseline {partner.rows_after}",
                 ))
             continue
+        reasons = []
         rate = _row_rate(rec)
-        if rate is None:
-            continue
         base_rate = _row_rate(partner)
-        if base_rate is None:
-            if abs(rate) <= ROW_RATE_TOLERANCE:
-                continue
-            expected = "no baseline step"
-        elif abs(rate - base_rate) <= ROW_RATE_TOLERANCE:
-            continue
-        else:
-            expected = _row_phrase(partner)
-        found.append(_violation(
-            "row_conservation", rec,
-            f"rows {_row_phrase(rec)}, baseline {expected}",
-        ))
+        if rate is not None:
+            if base_rate is None and abs(rate) > ROW_RATE_TOLERANCE:
+                reasons.append(f"rows {_row_phrase(rec)}, baseline no baseline step")
+            elif base_rate is not None and abs(rate - base_rate) > ROW_RATE_TOLERANCE:
+                reasons.append(f"rows {_row_phrase(rec)}, baseline {_row_phrase(partner)}")
+        if rec.operation == "merge" and partner is not None:
+            for key, label in (
+                ("merge_unmatched_left_rows", "unmatched left rows"),
+                ("merge_duplicated_left_rows", "duplicated left rows"),
+            ):
+                before = (partner.metadata or {}).get(key)
+                after = (rec.metadata or {}).get(key)
+                if type(before) is int and type(after) is int and after > before >= 0:
+                    reasons.append(f"{label} {after}, baseline {before}")
+        if reasons:
+            found.append(_violation("row_conservation", rec, "; ".join(reasons)))
     return found
 
 
