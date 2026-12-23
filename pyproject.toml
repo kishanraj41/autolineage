@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autolineage"
-version = "0.9.0"
-description = "Zero-code data lineage for Python ML pipelines: automatic tracking, anomaly detection, and root-cause localization across pandas, scikit-learn, and PySpark."
+version = "0.9.1"
+description = "Baseline and check Python data/ML pipelines in CI: record a good run with `autolineage baseline`, catch silent row, merge, null, and metric regressions with `autolineage check` across pandas, scikit-learn, and PySpark."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
