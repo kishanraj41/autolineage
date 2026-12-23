@@ -31,6 +31,7 @@ class HookRegistry:
 
     def __init__(self):
         self._installed: List[BaseHookProvider] = []
+        self._failed: List[Tuple[str, str]] = []
         # (namespace, name, original, replacement) for every early-bound
         # name this registry rebound, so uninstall_all() can undo it.
         self._rebound: List[Tuple[Any, str, Any, Any]] = []
@@ -54,7 +55,17 @@ class HookRegistry:
                 HookRegistry._globally_installed.add(provider_key)
                 results.append((provider.name, count))
             except Exception as exc:
-                pass  # silently skip failed providers
+                try:
+                    provider.uninstall()
+                except Exception:
+                    pass
+                err = f"{type(exc).__name__}: {exc}"
+                self._failed.append((provider.name, err))
+                warnings.warn(
+                    f"AutoLineage: hook provider '{provider.name}' failed to install: {err}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
         if self._installed:
             self._handle_early_imports()
@@ -77,11 +88,17 @@ class HookRegistry:
             except Exception:
                 pass
         self._installed.clear()
+        self._failed.clear()
 
     @property
     def installed_providers(self) -> List[str]:
         """Names of the hook providers that are currently installed."""
         return [p.name for p in self._installed]
+
+    @property
+    def failed_providers(self) -> List[Tuple[str, str]]:
+        """(provider_name, error) pairs for providers that failed during install."""
+        return list(self._failed)
 
     # ------------------------------------------------------------------
     # Early-bound imports
