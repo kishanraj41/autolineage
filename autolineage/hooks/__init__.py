@@ -6,7 +6,7 @@ Every library plugin implements ``BaseHookProvider``.
 
 from abc import ABC, abstractmethod
 from functools import lru_cache
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import json
 import os
 import sys
@@ -125,6 +125,10 @@ class BaseHookProvider(ABC):
     @abstractmethod
     def uninstall(self) -> None:
         """Restore all original methods."""
+
+    def list_targets(self) -> List[str]:
+        """Return target names this provider would patch, without patching them."""
+        return []
 
     def is_available(self) -> bool:
         try:

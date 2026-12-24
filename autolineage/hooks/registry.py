@@ -100,6 +100,30 @@ class HookRegistry:
         """(provider_name, error) pairs for providers that failed during install."""
         return list(self._failed)
 
+    def list_hooks(self) -> List[Dict[str, Any]]:
+        """Describe hooks each available provider would install without patching."""
+        entries: List[Dict[str, Any]] = []
+        for module_path, class_name in _PROVIDERS:
+            provider = self._load_provider(module_path, class_name)
+            if provider is None or not provider.is_available():
+                continue
+            try:
+                targets = list(provider.list_targets())
+            except Exception as exc:
+                entries.append({
+                    "provider": provider.name,
+                    "count": 0,
+                    "targets": [],
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+            entries.append({
+                "provider": provider.name,
+                "count": len(targets),
+                "targets": targets,
+            })
+        return entries
+
     # ------------------------------------------------------------------
     # Early-bound imports
     # ------------------------------------------------------------------

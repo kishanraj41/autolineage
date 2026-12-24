@@ -9,6 +9,7 @@ passed to the script.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -24,6 +25,7 @@ from .checks import (
     missing_providers,
     save_run,
 )
+from .hooks.registry import HookRegistry
 
 EXIT_VIOLATION = 1
 EXIT_ERROR = 2
@@ -102,7 +104,48 @@ def main(argv=None) -> int:
         help="maximum number of violation groups to print (default: 20)",
     )
 
+    hooks_cmd = sub.add_parser(
+        "hooks",
+        help="list hooks that would be installed, without patching anything",
+    )
+    hooks_cmd.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="emit hook inventory as JSON",
+    )
+
     args = parser.parse_args(argv)
+    if args.command == "hooks":
+        entries = HookRegistry().list_hooks()
+        total = sum(entry["count"] for entry in entries)
+        errors = [
+            {"provider": entry["provider"], "error": entry["error"]}
+            for entry in entries
+            if entry.get("error")
+        ]
+        if args.as_json:
+            payload = {"total": total, "providers": entries}
+            if errors:
+                payload["errors"] = errors
+            print(json.dumps(payload, indent=2))
+            return EXIT_ERROR if errors else 0
+        for entry in entries:
+            if entry.get("error"):
+                print(f"{entry['provider']} (error): {entry['error']}")
+                continue
+            print(f"{entry['provider']} ({entry['count']}):")
+            for target in entry["targets"]:
+                print(f"  {target}")
+        print(f"total: {total} hooks across {len(entries)} provider(s)")
+        if errors:
+            print(
+                f"error: {len(errors)} hook provider(s) failed to list targets",
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+        return 0
+
     contract = load_contract(args.contract) if args.contract else None
     if args.command == "baseline":
         records, error, active_providers = capture_run_details(

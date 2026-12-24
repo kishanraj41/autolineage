@@ -24,6 +24,17 @@ class PandasIOHooks(BaseHookProvider):
     _READ_FUNCS = ['read_csv', 'read_parquet', 'read_json', 'read_excel', 'read_pickle']
     _WRITE_METHODS = ['to_csv', 'to_parquet', 'to_json', 'to_excel', 'to_pickle']
 
+    def list_targets(self) -> list[str]:
+        import pandas as pd
+        targets = []
+        for fn_name in self._READ_FUNCS:
+            if hasattr(pd, fn_name):
+                targets.append(f"pandas.{fn_name}")
+        for fn_name in self._WRITE_METHODS:
+            if hasattr(pd.DataFrame, fn_name):
+                targets.append(f"pandas.DataFrame.{fn_name}")
+        return targets
+
     def install(self, tracker) -> int:
         import pandas as pd
         self._tracker = tracker
