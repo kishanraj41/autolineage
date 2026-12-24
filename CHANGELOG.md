@@ -2,10 +2,18 @@
 
 All notable changes to AutoLineage will be documented in this file.
 
-## Unreleased
+## v0.9.1 (2026-12-23)
+
+### Added
+- ``autolineage hooks`` (with ``--json``) lists every available hook provider, target, and count without patching any module.
 
 ### Changed
 - Calls whose direct caller is an installed third-party library are now skipped by default across all hook providers. Set ``AUTOLINEAGE_TRACK_LIBRARIES=1`` to opt in to recording library-internal calls, or set ``AUTOLINEAGE_USER_PACKAGES=pkg1,pkg2`` to treat named pip-installed packages as your own code. **Re-record existing baselines** (`autolineage baseline ...`) if your pipelines invoke third-party libraries that previously emitted internal records.
+- Updated package description in ``pyproject.toml`` to lead with ``baseline`` / ``check``.
+
+### Fixed
+- ``HookRegistry.install_all`` now emits a ``RuntimeWarning`` naming the provider and error instead of silently skipping a failing provider. Baselines record active providers, and ``autolineage check`` exits non-zero if a provider active in the baseline is missing in the current run.
+- Pandas merge records now store integer ``merge_unmatched_left_rows`` and ``merge_duplicated_left_rows`` counts (counts only, never key values). ``row_conservation`` divides each count by total left rows (``rows_before``) in each run and fails only if either rate rises by more than ``ROW_RATE_TOLERANCE`` (0.01) against the baseline, even when total output row count is unchanged; merges with zero left rows in either run are skipped for the rate comparison.
 
 ## v0.9.0 (2026-12-15)
 
