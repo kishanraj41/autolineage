@@ -23,6 +23,9 @@ from ..privacy import redact_params
 _PKG_DIR = os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir)))
 _STDLIB_DIR = os.path.normcase(os.path.abspath(os.path.dirname(os.__file__)))
 
+TRACK_LIBRARIES_ENV_VAR = "AUTOLINEAGE_TRACK_LIBRARIES"
+USER_PACKAGES_ENV_VAR = "AUTOLINEAGE_USER_PACKAGES"
+
 
 def _source_stamp_enabled() -> bool:
     """False when ``AUTOLINEAGE_SOURCE_STAMP=0``.
@@ -34,20 +37,112 @@ def _source_stamp_enabled() -> bool:
     return os.environ.get("AUTOLINEAGE_SOURCE_STAMP", "1") != "0"
 
 
-@lru_cache(maxsize=256)
-def _is_library_frame(filename: str) -> bool:
-    """True for frames that are not the caller's script or notebook."""
+def _track_libraries_enabled() -> bool:
+    """True when ``AUTOLINEAGE_TRACK_LIBRARIES`` opts in to library-internal calls."""
+    return os.environ.get(TRACK_LIBRARIES_ENV_VAR, "0").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+@lru_cache(maxsize=64)
+def _parse_user_packages(raw: str) -> Tuple[Tuple[str, ...], ...]:
+    """Parse comma-separated package names from ``AUTOLINEAGE_USER_PACKAGES``."""
+    entries = []
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        segs = tuple(
+            s.strip().replace("-", "_").lower()
+            for s in cleaned.split(".")
+            if s.strip()
+        )
+        if segs:
+            entries.append(segs)
+    return tuple(entries)
+
+
+def _matches_user_package(parts: list,
+                          user_packages: Tuple[Tuple[str, ...], ...]) -> bool:
+    idx = -1
+    for i, part in enumerate(parts):
+        if part in ("site-packages", "dist-packages"):
+            idx = i
+    if idx < 0 or idx + 1 >= len(parts):
+        return False
+    tail = parts[idx + 1:]
+    for pkg_segs in user_packages:
+        n = len(pkg_segs)
+        if len(tail) < n:
+            continue
+        matched = True
+        for i in range(n):
+            seg = tail[i].lower()
+            if i == n - 1:
+                for ext in (".py", ".pyc", ".pyd", ".so"):
+                    if seg.endswith(ext):
+                        seg = seg[:-len(ext)]
+                        break
+            if seg != pkg_segs[i]:
+                matched = False
+                break
+        if matched:
+            return True
+    return False
+
+
+@lru_cache(maxsize=512)
+def _is_installed_library_frame_cached(filename: str, user_packages_raw: str) -> bool:
+    """True for frames inside autolineage or an installed third-party library."""
     if not filename or filename.startswith("<"):
-        return not filename.startswith("<ipython-input")
+        return False
     norm = os.path.normcase(os.path.abspath(filename))
     if norm.startswith(_PKG_DIR + os.sep):
         return True
-    parts = set(norm.split(os.sep))
+    parts = norm.split(os.sep)
     if "site-packages" in parts or "dist-packages" in parts:
+        user_packages = _parse_user_packages(user_packages_raw)
+        if user_packages and _matches_user_package(parts, user_packages):
+            return False
         return True
+    return False
+
+
+def _is_installed_library_frame(filename: str) -> bool:
+    return _is_installed_library_frame_cached(
+        filename, os.environ.get(USER_PACKAGES_ENV_VAR, ""),
+    )
+
+
+@lru_cache(maxsize=512)
+def _is_library_frame_cached(filename: str, user_packages_raw: str) -> bool:
+    """True for frames that are not the caller's script, notebook, or named package."""
+    if not filename or filename.startswith("<"):
+        return not filename.startswith("<ipython-input")
+    if _is_installed_library_frame_cached(filename, user_packages_raw):
+        return True
+    norm = os.path.normcase(os.path.abspath(filename))
     if norm.startswith(_STDLIB_DIR + os.sep):
         return True
     return False
+
+
+def _is_library_frame(filename: str) -> bool:
+    """True for frames that are not the caller's script, notebook, or named package."""
+    return _is_library_frame_cached(
+        filename, os.environ.get(USER_PACKAGES_ENV_VAR, ""),
+    )
+
+
+def _skip_library_caller() -> bool:
+    """True when the direct caller of the invoking hook is an installed library."""
+    if _track_libraries_enabled():
+        return False
+    try:
+        frame = sys._getframe(2)
+    except ValueError:
+        return False
+    return _is_installed_library_frame(frame.f_code.co_filename)
 
 
 def _caller_source() -> Tuple[Optional[str], Optional[int]]:

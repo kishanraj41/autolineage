@@ -2,7 +2,7 @@
 
 import os
 from functools import wraps
-from . import BaseHookProvider
+from . import BaseHookProvider, _skip_library_caller
 
 
 def _path_str(value):
@@ -69,6 +69,8 @@ class PandasIOHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(filepath_or_buffer, *args, **kwargs):
+            if _skip_library_caller():
+                return orig_fn(filepath_or_buffer, *args, **kwargs)
             result, duration = provider._timed(orig_fn, filepath_or_buffer, *args, **kwargs)
             path = _path_str(filepath_or_buffer)
             if path and os.path.exists(path):
@@ -92,6 +94,8 @@ class PandasIOHooks(BaseHookProvider):
 
         @wraps(orig_fn)
         def hooked(self_df, *args, **kwargs):
+            if _skip_library_caller():
+                return orig_fn(self_df, *args, **kwargs)
             result, duration = provider._timed(orig_fn, self_df, *args, **kwargs)
 
             # Extract path from positional or keyword args. pandas accepts
