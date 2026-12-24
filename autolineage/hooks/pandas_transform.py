@@ -137,6 +137,11 @@ class PandasTransformHooks(BaseHookProvider):
         pd.merge = self._make_merge_hook(pd.merge)
         count += 1
 
+        merge_operation = self._merge_operation()
+        if merge_operation is not None:
+            orig = self._save_original(merge_operation, '_get_join_info')
+            merge_operation._get_join_info = self._make_join_info_hook(orig)
+
         self._originals['pd.concat'] = pd.concat
         pd.concat = self._make_concat_hook(pd.concat)
         count += 1
@@ -203,6 +208,9 @@ class PandasTransformHooks(BaseHookProvider):
         self._restore_original(pd.Series, 'astype')
         if 'pd.merge' in self._originals:
             pd.merge = self._originals['pd.merge']
+        merge_operation = self._merge_operation()
+        if merge_operation is not None:
+            self._restore_original(merge_operation, '_get_join_info')
         if 'pd.concat' in self._originals:
             pd.concat = self._originals['pd.concat']
         if 'pd.get_dummies' in self._originals:
@@ -366,6 +374,57 @@ class PandasTransformHooks(BaseHookProvider):
             return result
         return hooked
 
+    @staticmethod
+    def _merge_operation():
+        try:
+            from pandas.core.reshape.merge import _MergeOperation
+        except ImportError:
+            return None
+        return _MergeOperation if hasattr(_MergeOperation, '_get_join_info') else None
+
+    def _make_join_info_hook(self, orig_fn):
+        @wraps(orig_fn)
+        def hooked(merge, *args, **kwargs):
+            info = orig_fn(merge, *args, **kwargs)
+            observation = getattr(self._state, 'merge_observation', None)
+            if observation is not None:
+                # Reuse the real join's position indexers, without rejoining data
+                # or retaining any keys. Anti-joins intentionally omit matches.
+                observation.append(self._merge_row_counts(merge, info))
+            return info
+        return hooked
+
+    @staticmethod
+    def _merge_row_counts(merge, info):
+        import numpy as np
+
+        if getattr(merge, 'anti_join', None) or getattr(merge, 'how', '') in ('left_anti', 'right_anti'):
+            return {}
+        try:
+            _, left_indexer, right_indexer = info
+            left_size = len(merge.left)
+            if left_indexer is None:
+                matched_rows = left_size if right_indexer is None else int(np.count_nonzero(right_indexer >= 0))
+                matched_pairs = matched_rows
+            else:
+                matched = left_indexer >= 0
+                if right_indexer is not None:
+                    matched &= right_indexer >= 0
+                matched_pairs = int(np.count_nonzero(matched))
+                present = np.zeros(left_size, dtype=bool)
+                if matched_pairs:
+                    positions = left_indexer if matched_pairs == len(left_indexer) else left_indexer[matched]
+                    present[positions] = True
+                matched_rows = int(np.count_nonzero(present))
+        except (AttributeError, IndexError, MemoryError, TypeError, ValueError):
+            # Leave the result alone if pandas changes the private indexer
+            # interface or the extra memory for diagnostics is unavailable.
+            return {}
+        return {
+            'merge_unmatched_left_rows': left_size - matched_rows,
+            'merge_duplicated_left_rows': matched_pairs - matched_rows,
+        }
+
     def _make_merge_hook(self, orig_fn):
         provider = self
 
@@ -374,9 +433,12 @@ class PandasTransformHooks(BaseHookProvider):
             if provider._nested():
                 return orig_fn(*args, **kwargs)
             provider._hook_depth += 1
+            observation = []
+            provider._state.merge_observation = observation
             try:
                 result, duration = provider._timed(orig_fn, *args, **kwargs)
             finally:
+                provider._state.merge_observation = None
                 provider._hook_depth -= 1
             import pandas as pd
             if isinstance(result, pd.DataFrame):
@@ -394,6 +456,7 @@ class PandasTransformHooks(BaseHookProvider):
                 rec = provider._make_record(
                     category="transform", operation="merge",
                     parent_ids=parent_ids, child_id=child_lid,
+                    metadata=observation[0] if len(observation) == 1 else {},
                     parameters=provider._safe_params(params),
                     input_shape=tuple(left.shape) if hasattr(left, 'shape') else None,
                     output_shape=tuple(result.shape),

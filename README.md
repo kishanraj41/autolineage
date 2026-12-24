@@ -36,7 +36,7 @@ Exit code 0 means the checks passed. Exit code 1 means a check failed. Exit code
 From the repository fixture `benchmarks/checks/cases/repro_003_*.py` (merge fan-out vs baseline):
 
 ```text
-row_conservation repro_003_fault.py:5 merge rows 16 -> 20, baseline 16 -> 16 [SF-002, SF-018, SF-022]
+row_conservation repro_003_fault.py:5 merge rows 16 -> 20, baseline 16 -> 16; duplicated left rows 4, baseline 0 [SF-002, SF-018, SF-022]
 1 violation(s)
 ```
 
