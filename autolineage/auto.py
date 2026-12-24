@@ -70,6 +70,12 @@ def get_tracker() -> Optional[UnifiedTracker]:
     return _get_state().unified_tracker
 
 
+def get_installed_providers() -> list[str]:
+    """Return names of hook providers active in the current tracking session."""
+    registry = _get_state().registry
+    return list(registry.installed_providers) if registry is not None else []
+
+
 def get_summary():
     """Return :meth:`UnifiedTracker.get_summary` for the global tracker, or ``None``."""
     t = _get_state().unified_tracker

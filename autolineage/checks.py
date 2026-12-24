@@ -196,17 +196,20 @@ def _column_or_index(frame: Any, name: str):
 
 def save_run(path: str, records: Sequence[TransformationRecord],
              contract: Optional[Dict[str, Any]] = None,
-             root: Optional[str] = None) -> None:
+             root: Optional[str] = None,
+             providers: Optional[Sequence[str]] = None) -> None:
     """Write a check baseline: the records plus the contract used to measure them.
 
     With ``root``, file paths in the records are stored relative to it, or as
     a bare file name when they lie outside it, so a baseline recorded on one
     machine compares on another.
     """
-    payload = {
+    payload: Dict[str, Any] = {
         "contract": contract or {},
         "records": [_jsonable_record(rec, root) for rec in records],
     }
+    if providers is not None:
+        payload["providers"] = sorted(set(str(p) for p in providers))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=2)
@@ -224,6 +227,22 @@ def load_run(path: str) -> Tuple[List[TransformationRecord], Dict[str, Any]]:
                 item[key] = tuple(item[key])
         records.append(TransformationRecord(**item))
     return records, contract
+
+
+def load_run_providers(path: str) -> List[str]:
+    """Return hook provider names stored in a baseline file, or ``[]`` if absent."""
+    with open(path, "r", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    providers = payload.get("providers")
+    if not isinstance(providers, list):
+        return []
+    return [str(p) for p in providers]
+
+
+def missing_providers(current_providers: Sequence[str],
+                      baseline_providers: Sequence[str]) -> List[str]:
+    """Return providers active in ``baseline_providers`` that are not active now."""
+    return sorted(set(baseline_providers) - set(current_providers))
 
 
 def _jsonable_record(rec: TransformationRecord, root: Optional[str]) -> Dict[str, Any]:
@@ -249,17 +268,17 @@ def _portable_path(value: str, root: str) -> str:
     return relative.replace(os.sep, "/")
 
 
-def capture_run(script: str, contract: Optional[Dict[str, Any]] = None,
-                argv: Optional[Sequence[str]] = None,
-                ) -> Tuple[List[TransformationRecord], Optional[str]]:
+def capture_run_details(script: str, contract: Optional[Dict[str, Any]] = None,
+                        argv: Optional[Sequence[str]] = None,
+                        ) -> Tuple[List[TransformationRecord], Optional[str], List[str]]:
     """Run ``script`` as ``__main__`` with tracking on.
 
-    Returns the records and an error string. ``argv`` is what the script
+    Returns ``(records, error, active_providers)``. ``argv`` is what the script
     sees after its own name in ``sys.argv``.
     """
     previous = os.environ.get("AUTOLINEAGE_QUIET")
     os.environ["AUTOLINEAGE_QUIET"] = "1"
-    from .auto import get_tracker, start_tracking, stop_tracking
+    from .auto import get_installed_providers, get_tracker, start_tracking, stop_tracking
 
     script_path = str(Path(script).resolve())
     script_dir = str(Path(script_path).parent)
@@ -267,6 +286,7 @@ def capture_run(script: str, contract: Optional[Dict[str, Any]] = None,
     set_contract(contract)
     stop_tracking()
     start_tracking()
+    active_providers = get_installed_providers()
     error = None
     records: List[TransformationRecord] = []
     sys.argv = [script_path, *(argv or [])]
@@ -296,6 +316,18 @@ def capture_run(script: str, contract: Optional[Dict[str, Any]] = None,
             os.environ.pop("AUTOLINEAGE_QUIET", None)
         else:
             os.environ["AUTOLINEAGE_QUIET"] = previous
+    return records, error, active_providers
+
+
+def capture_run(script: str, contract: Optional[Dict[str, Any]] = None,
+                argv: Optional[Sequence[str]] = None,
+                ) -> Tuple[List[TransformationRecord], Optional[str]]:
+    """Run ``script`` as ``__main__`` with tracking on.
+
+    Returns the records and an error string. ``argv`` is what the script
+    sees after its own name in ``sys.argv``.
+    """
+    records, error, _ = capture_run_details(script, contract, argv)
     return records, error
 
 

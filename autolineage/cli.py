@@ -14,7 +14,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
-from .checks import Violation, capture_run, evaluate, load_contract, load_run, save_run
+from .checks import (
+    Violation,
+    capture_run_details,
+    evaluate,
+    load_contract,
+    load_run,
+    load_run_providers,
+    missing_providers,
+    save_run,
+)
 
 EXIT_VIOLATION = 1
 EXIT_ERROR = 2
@@ -96,19 +105,23 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     contract = load_contract(args.contract) if args.contract else None
     if args.command == "baseline":
-        records, error = capture_run(args.script, contract, script_args)
+        records, error, active_providers = capture_run_details(
+            args.script, contract, script_args
+        )
         if error:
             print(error, file=sys.stderr)
             return EXIT_ERROR
         if not records:
             return _nothing_recorded(args.script)
         save_run(args.output, records, contract,
-                 root=str(Path(args.script).resolve().parent))
+                 root=str(Path(args.script).resolve().parent),
+                 providers=active_providers)
         print(f"wrote {args.output} ({len(records)} records)")
         return 0
 
     try:
         baseline_records, saved_contract = load_run(args.baseline)
+        baseline_providers = load_run_providers(args.baseline)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"could not read baseline: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -118,9 +131,19 @@ def main(argv=None) -> int:
         return EXIT_ERROR
     if contract is None:
         contract = saved_contract
-    records, error = capture_run(args.script, contract, script_args)
+    records, error, active_providers = capture_run_details(
+        args.script, contract, script_args
+    )
     if error:
         print(error, file=sys.stderr)
+        return EXIT_ERROR
+    missing = missing_providers(active_providers, baseline_providers)
+    if missing:
+        print(
+            "hook provider(s) active in baseline are not active in this run: "
+            + ", ".join(missing),
+            file=sys.stderr,
+        )
         return EXIT_ERROR
     if not records:
         return _nothing_recorded(args.script)
